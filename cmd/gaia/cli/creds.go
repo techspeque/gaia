@@ -104,14 +104,20 @@ func refuseSecretInputs(cmd string, args []string, env Env) string {
 }
 
 // parseInterleaved parses args with fs, allowing flags before and after
-// the positional arguments, and returns the positional ones.
+// the positional arguments, and returns the positional ones. Every argument
+// after "--" is positional, however it starts.
 func parseInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {
 	var pos []string
 	for {
 		if err := fs.Parse(args); err != nil {
 			return nil, err
 		}
-		args = fs.Args()
+		rest := fs.Args()
+		// fs.Parse consumes a "--" it stops at; the rest is positional.
+		if n := len(args) - len(rest); n > 0 && args[n-1] == "--" {
+			return append(pos, rest...), nil
+		}
+		args = rest
 		if len(args) == 0 {
 			return pos, nil
 		}

@@ -193,6 +193,9 @@ func TestCredsRefusesSecretInputs(t *testing.T) {
 		{args: []string{"add", "k", "--kind", "api_key", "--provider", "anthropic", plantedCLI}},
 		{args: []string{"rotate", "k", plantedCLI}},
 		{args: []string{"rotate", "k", "--value", plantedCLI}},
+		// After "--" a dash-prefixed secret is an extra argument, not a flag.
+		{args: []string{"rotate", "--", "k", "-" + plantedCLI}},
+		{args: []string{"add", "--kind", "api_key", "--provider", "anthropic", "--", "k", "--" + plantedCLI}},
 		{args: []string{"add", "k", "--kind", "api_key", "--provider", "anthropic"}, env: map[string]string{"GAIA_SECRET": plantedCLI}},
 		{args: []string{"rotate", "k"}, env: map[string]string{"GAIA_TOKEN": plantedCLI}},
 	}
