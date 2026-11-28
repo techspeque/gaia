@@ -455,9 +455,18 @@ func (f fakeBackend) Name() string { return f.name }
 func (fakeBackend) Put(context.Context, core.CredentialID, core.Secret) (string, error) {
 	return "", nil
 }
-func (fakeBackend) Get(context.Context, string) (core.Secret, error) { return core.Secret{}, nil }
-func (fakeBackend) Rotate(context.Context, string, core.Secret) error { return nil }
-func (fakeBackend) Delete(context.Context, string) error              { return nil }
+
+func (fakeBackend) Get(context.Context, string) (core.Secret, error) {
+	return core.Secret{}, nil
+}
+
+func (fakeBackend) Rotate(context.Context, string, core.Secret) error {
+	return nil
+}
+
+func (fakeBackend) Delete(context.Context, string) error {
+	return nil
+}
 
 func TestPassphraseParamsBounded(t *testing.T) {
 	for name, p := range map[string]Argon2Params{
