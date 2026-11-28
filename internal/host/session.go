@@ -230,7 +230,7 @@ func (s *Server) StartSession(ctx context.Context, req core.StartSessionRequest)
 		err = s.st.CreateSession(ctx, row)
 	} else {
 		var lent core.CredentialID
-		row, lent, err = s.lend(ctx, row, ps, req.WaitCredential)
+		lent, err = s.lend(ctx, row, ps, req.WaitCredential)
 		if err == nil {
 			s.log.Info("credential lent", "id", id.String(), "profile", req.Profile, "credential", lent.String())
 		}

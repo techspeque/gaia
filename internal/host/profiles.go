@@ -325,7 +325,7 @@ func ClientName(argv0 string) string {
 // core.DetailCredentialBusy error; with wait it tries again whenever a
 // loan ends, and at least every lendPoll, until Options.LendWait has
 // passed. Every refusal records nothing.
-func (s *Server) lend(ctx context.Context, row store.Session, ps profileStart, wait bool) (store.Session, core.CredentialID, error) {
+func (s *Server) lend(ctx context.Context, row store.Session, ps profileStart, wait bool) (core.CredentialID, error) {
 	pool := strings.Join(ps.poolNames, ", ")
 	name := ps.profile.Name
 	var deadline <-chan time.Time
@@ -340,10 +340,10 @@ func (s *Server) lend(ctx context.Context, row store.Session, ps profileStart, w
 		row.StartedAt = s.opts.Now().UTC()
 		id, err := s.st.CreateSessionWithLoan(ctx, row, ps.candidates)
 		if !errors.Is(err, store.ErrNoFreeCredential) {
-			return row, id, err
+			return id, err
 		}
 		if !wait {
-			return row, id, rejected(core.CodeUnavailable, name,
+			return id, rejected(core.CodeUnavailable, name,
 				fmt.Sprintf("no credential of profile %q's pool (%s) is free", name, pool),
 				core.DetailCredentialBusy, "true", core.DetailPool, pool, core.DetailWait, s.opts.LendWait.String())
 		}
@@ -355,11 +355,11 @@ func (s *Server) lend(ctx context.Context, row store.Session, ps profileStart, w
 		select {
 		case <-ctx.Done():
 			poll.Stop()
-			return row, id, ctx.Err()
+			return id, ctx.Err()
 		case <-deadline:
 			poll.Stop()
 			s.log.Warn("no credential came free for a session start", "profile", name, "wait", s.opts.LendWait.String())
-			return row, id, rejected(core.CodeUnavailable, name,
+			return id, rejected(core.CodeUnavailable, name,
 				fmt.Sprintf("no credential of profile %q's pool (%s) came free within %s", name, pool, s.opts.LendWait),
 				core.DetailPool, pool, core.DetailWait, s.opts.LendWait.String())
 		case <-woken:
