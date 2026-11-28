@@ -153,4 +153,22 @@ None.
 
 ## Report
 
-Filled at implementation.
+- Added: `internal/creds/{backend,errors,keysource,keyfile,keyfile_unix,keyfile_windows,builtin}.go`,
+  `internal/store/builtin.go`, migration `0006_builtin_store.sql`; tests
+  `internal/creds/{builtin,keyfile,store}_test.go`,
+  `internal/store/builtin_test.go`.
+- Changed: `internal/creds/doc.go`, `internal/store/schema_test.go`
+  (the two new tables reviewed; `TestBuiltinSchema`), `go.mod`
+  (`golang.org/x/crypto v0.58.0` direct; `go.sum` unchanged).
+- `keyfile_test.go` is `!windows`: it checks mode and owner refusals,
+  which are skipped on Windows by design.
+- Checks: package builds with CGO off for darwin/linux/windows ×
+  amd64/arm64 (vet on windows/amd64 and linux/amd64); `make licenses` ran
+  all six targets with no failure; `make vulncheck`: "Your code is affected
+  by 0 vulnerabilities".
+- Observed, not fixed (advisory): after `Rewrap`, SQLite may keep the old
+  envelope's bytes in freed pages or the WAL until they are reused or
+  checkpointed, as `secure_delete` is off. With the old key file kept, that
+  remnant could open the data key. Moving to a passphrase therefore
+  protects once the key file is removed; 2.3's CLI should remove it and
+  may want `PRAGMA secure_delete` or a `VACUUM` after a re-wrap.

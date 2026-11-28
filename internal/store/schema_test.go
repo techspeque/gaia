@@ -39,6 +39,48 @@ var allowedSecretNamed = map[string]string{
 	"tokens_out":      "a count",
 }
 
+// builtinTables fixes the columns of the built-in backend's tables
+// (migration 0006), the one place the database holds secrets, and only
+// sealed (ADR-0007 rule 1): envelope holds the data key wrapped under the
+// key source's key, sealed holds AEAD ciphertext. Neither holds a
+// plaintext; the planted-secret test in internal/creds reads the files.
+var builtinTables = map[string][]string{
+	"builtin_envelope": {"id", "envelope", "updated_at"},
+	"builtin_sealed":   {"credential_id", "sealed", "updated_at"},
+}
+
+// TestBuiltinSchema: the built-in backend's tables have exactly the
+// reviewed columns, sealed takes only a non-empty blob, and there is at
+// most one envelope.
+func TestBuiltinSchema(t *testing.T) {
+	ctx := context.Background()
+	s := mustOpen(t, stateDir(t))
+	for table, want := range builtinTables {
+		var names []string
+		for _, c := range tableColumns(t, s.r, table) {
+			names = append(names, c.name)
+		}
+		if !slices.Equal(names, want) {
+			t.Errorf("%s columns = %v, want %v", table, names, want)
+		}
+	}
+	ins := `INSERT INTO builtin_sealed (credential_id, sealed, updated_at) VALUES ('c', ?, 1)`
+	for name, v := range map[string]any{"text": "plain", "empty blob": []byte{}, "null": nil} {
+		if _, err := s.w.ExecContext(ctx, ins, v); err == nil {
+			t.Errorf("sealed %s accepted", name)
+		}
+	}
+	insEnv := `INSERT INTO builtin_envelope (id, envelope, updated_at) VALUES (?, ?, 1)`
+	for name, env := range map[string]string{"not json": "x", "array": "[]"} {
+		if _, err := s.w.ExecContext(ctx, insEnv, 1, env); err == nil {
+			t.Errorf("envelope %s accepted", name)
+		}
+	}
+	if _, err := s.w.ExecContext(ctx, insEnv, 2, "{}"); err == nil {
+		t.Error("envelope row with id 2 accepted")
+	}
+}
+
 type column struct {
 	name, typ string
 }
@@ -99,7 +141,8 @@ func TestCredentialSchemaHoldsNoSecret(t *testing.T) {
 		tables = append(tables, n)
 	}
 	for _, n := range tables {
-		if _, ok := credentialTables[n]; !ok && n != "nodes" && n != "sessions" {
+		_, sealed := builtinTables[n]
+		if _, ok := credentialTables[n]; !ok && !sealed && n != "nodes" && n != "sessions" {
 			t.Errorf("unreviewed table %s", n)
 		}
 	}
