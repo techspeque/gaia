@@ -109,3 +109,76 @@ is decoded. It is in the agent's environment and the supervisor's memory,
 never in a file Gaia writes, a log line, the stored scrollback (redacted),
 an API response or an argument list. A session without a profile is
 unchanged: it inherits the node user's environment as it is.
+
+## opencode: a login in a private directory
+
+Checked on 2026-11-28 with opencode 2.3.2 on macOS 27.0 (arm64), for
+phase-2-ws-2.6. Run by hand outside the coder session, which was not
+permitted to run `opencode`. The machine has a real opencode login and a
+running background service (`opencode serve --service`); neither was
+read, used or changed.
+
+Set-up: the environment built from nothing (`PATH`, `HOME`, `TERM`,
+`USER`, `LOGNAME`, `OPENCODE_DISABLE_AUTOUPDATE=1`); a throwaway `HOME`; a
+fake API-key login for OpenAI planted in it with `opencode auth login
+openai --method key` (the "planted" login); a second fake key as the lent
+login. "Private" below means `XDG_DATA_HOME`, `XDG_CONFIG_HOME`,
+`XDG_STATE_HOME` and `XDG_CACHE_HOME` each naming a fresh directory, with
+`HOME` still the throwaway one that holds the planted login. Model
+requests were sent to a test upstream on 127.0.0.1 that records which
+known value arrived, never the value, and answers 401.
+
+| Step | Command (all with `--standalone` unless said) | Environment | Observed |
+|---|---|---|---|
+| 1 | `auth list --format json` | throwaway `HOME`, before planting | `[]`: the machine's real login is not seen |
+| 2 | `auth export` | throwaway `HOME` | exit 0; a JSON array, one object per credential: `id`, `integrationID`, `label`, `active`, `value` (`{"type":"key","key":…}`), holding the planted key |
+| 3 | `auth list --format json` | private | `[]`: the planted login under `HOME` is not seen |
+| 4 | `auth import`, the step 2 JSON with the key replaced by the lent one, on standard input | private | `Imported 1 credential`, exit 0 |
+| 5 | `auth export` | private | the lent key, the same credential `id`; not the planted one |
+| 6 | `run -m openai/gpt-5.2 "say ok"`, standard input from `/dev/null` | private | `POST /v1/responses` (3) and `GET /v1/responses` (1), `Authorization: Bearer` lent key; no prompt; the upstream's error printed |
+| 7 | the same | throwaway `HOME` only | the same requests with `Bearer` planted key (the control) |
+| 8 | `auth list --format json` **without** `--standalone` | private | exit 1: `Managed service port 49374 on 127.0.0.1 is already in use by PID … (opencode serve --service)`. The client tried to start its own managed service on the default port, which the machine's own service holds |
+
+What this confirms:
+
+- **`XDG_DATA_HOME` moves the stored login.** With the four `XDG_*`
+  variables set, everything opencode wrote was under them:
+  `$XDG_DATA_HOME/opencode/opencode.db` (with `-shm` and `-wal`) and
+  `$XDG_DATA_HOME/opencode/log/opencode.log`, plus empty `opencode`
+  directories under the config, state and cache homes. Nothing was written
+  under `HOME`, and the planted store there was not changed by the import.
+  `OPENCODE_CONFIG_DIR` was not needed and not tried.
+- **The login is in a SQLite database, not `auth.json`.** This version
+  wrote no `auth.json`. Neither fake key is found as plain text in the
+  database files.
+- **`auth import` reads standard input and `auth export` prints the login
+  back**, as the plan assumed, and what export printed is accepted by
+  import unchanged.
+- **`opencode run` uses the imported login, not one already on the
+  machine** (steps 6 and 7), and raises no prompt in a headless run.
+- **`--standalone` is needed**, on every command (`auth import`, `auth
+  export`, `run`): without it the client starts or joins a per-user
+  managed service on a fixed port, which fails on a machine where the
+  user's own service runs (step 8). `--server` and `opencode service set
+  port` were not tried.
+- **File modes.** opencode creates its directories 0755 and the database
+  files 0600. The 0700 on the private directory must be Gaia's.
+- **opencode logs its argument list.** Each start writes a `cli starting`
+  line with `args=[…]` to `opencode.log` in the data directory; a key
+  given as an argument (tried with `--answer`) is in that log in clear.
+  The lent login must reach opencode on standard input only. After steps
+  4 to 6 the lent key was in no file under the private directories as
+  plain text.
+
+What it does not confirm:
+
+- **A ChatGPT subscription login**: that an imported one works, and that
+  opencode refreshes it in place in the private directory. Only an
+  API-key login was used; a ChatGPT login cannot be faked. This waits for
+  a real subscription at the gate.
+- **`OPENAI_BASE_URL`** did not move opencode's requests: with it set, the
+  request went to the provider's real address (carrying only a fake key).
+  The provider's `options.baseURL` in `OPENCODE_CONFIG_CONTENT` did. This
+  matters to the forwarder (workstream 2.8), which confirms its own
+  assumptions.
+- **Linux.** The check ran on macOS only.
