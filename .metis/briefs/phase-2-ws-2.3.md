@@ -47,8 +47,19 @@ Design decisions:
     then fails with that error, and is retried on the next write (a key
     file put back works with no restart).
   - passphrase: the store starts locked until `gaia unlock`.
-  The host takes `--key-file PATH` (default
-  `<user config dir>/gaia/store.key`, `creds.DefaultKeyFilePath`). There is
+  The host takes `--key-file PATH` (default `creds.DefaultKeyFilePath`:
+  `<user config dir>/gaia/store.key`, except on macOS, where it is
+  `<user config dir>/gaia-keys/store.key`, that is
+  `~/Library/Application Support/gaia-keys/store.key`). Decided by the
+  Human on 2026-11-28, answering the review's question: on macOS the
+  default state directory is `<user config dir>/gaia`, so the old default
+  key path lay inside it and `KeyFile.checkPlace` refused the first
+  credential add. Only the macOS default of the key file moves; the
+  default state directory is unchanged on every platform, the Linux and
+  Windows key-file defaults are unchanged, and `checkPlace` is not
+  relaxed. Change `creds.DefaultKeyFilePath` and its test, the flag help
+  and usage text, and the README; add a test that on each platform the
+  default key path is outside the default state directory. There is
   no passphrase flag or variable: the passphrase option is the store's
   state, set with `gaia unlock --set-passphrase`.
 - **Store status and unlock API** (local socket only, never the tailnet:
@@ -134,6 +145,8 @@ Design decisions:
 - **owned_paths:**
   - internal/core/credstore.go
   - internal/core/credstore_test.go
+  - internal/creds/keyfile.go
+  - internal/creds/keyfile_test.go
   - internal/creds/builtin.go
   - internal/creds/builtin_test.go
   - internal/store/credential_event.go
