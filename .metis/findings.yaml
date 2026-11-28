@@ -432,3 +432,12 @@ findings:
       file: cmd/gaia/cli/creds.go
       commit: e45bcd62cd6b8123dfbb282886cf7a2be36d6d64
       evidence: test TestCredsBadInput
+    - id: f-038
+      date: "2026-11-28"
+      slice: phase-2-ws-2.4
+      severity: P2
+      category: correctness
+      finding: 'cmd/gaia/cli/wait.go:163 — After credential_busy, lending stays true throughout the retry, including after the host grants the loan and starts the agent but before its response arrives. SIGINT/SIGTERM then cancels and exits 130 without stopping that session, violating launcher-v1.md:43. Reproduced with TestReviewInterruptAfterCredentialGranted (Go overlay): exit=130, stop sent=false. Preserve stop-on-interrupt across the credential-wait-to-start transition and add a regression test with a granted credential and delayed start response; only leave a started session running when detach-on-interrupt is requested.'
+      status: open
+      cycle: 1
+      file: cmd/gaia/cli/wait.go
