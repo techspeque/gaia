@@ -97,7 +97,7 @@ Design decisions:
 
 ## Declared file scope
 
-- **owned_paths:** internal/creds/, internal/store/, go.mod, go.sum
+- **owned_paths:** internal/creds/, internal/store/, go.mod, go.sum, internal/host/builtin_store_test.go
 - **read_only_paths:** internal/core/, internal/logging/, internal/host/, OVERVIEW.md, .metis/adr/, .metis/plans/phase-2-plan.md, Makefile
 
 ## Definition of Done
@@ -149,6 +149,12 @@ Design decisions:
   reviewed (ciphertext and envelope only).
 
 ## Out-of-scope touches
+
+Scope line updated on 2026-11-28 by Claude, in the Human's planning session,
+after the `scope` stop: the one test file below is now in owned_paths. It
+is test-only, and the reason given for placing it in `internal/host` (the
+dependency rule applies to tests) is sound. No production file in
+`internal/host` is in scope. The Reviewer judges the file as usual.
 
 - **What:** one new test file, `internal/host/builtin_store_test.go`
   (package `host_test`); no production code in `internal/host`.
