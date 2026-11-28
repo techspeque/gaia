@@ -150,4 +150,23 @@ None.
 
 ## Report
 
-Filled at implementation.
+- Added: `internal/core/credential.go` (kinds, surfaces, providers,
+  `ValidCredentialMeta`, `ValidateProfile`, `ValidEnvTemplate`, paths and
+  API types), `internal/core/secretwire.go` (`SecretPayload`,
+  `WireMarshaler`, `SecretRegistrar`), `internal/store/credential.go`,
+  `internal/store/profile.go`, migration `0005_credentials.sql`, four
+  fixtures in `testdata/contract/gaia/api-v1/`, tests
+  `internal/core/{credential,secretwire}_test.go`,
+  `internal/store/{credential,schema}_test.go`.
+- Changed: `internal/core/id.go` (`CredentialID`, `ProfileID`),
+  `internal/core/api.go` (`ValidNodeName` uses the shared `validLabel`;
+  message unchanged), `internal/core/id_test.go`,
+  `internal/logging/logging.go` (one-line registrar assertion),
+  `testdata/contract/README.md` (fixture rows).
+- Observed: modernc SQLite reports an ON DELETE RESTRICT failure with
+  `SQLITE_CONSTRAINT_TRIGGER` (1811), not `_FOREIGNKEY`;
+  `isForeignKeyViolation` accepts both when the message names a foreign key.
+- Plain `go test ./...` without the `ts_omit_peerapiserver` tag fails two
+  existing tailnet listener tests in `cmd/gaia`; this is expected, since
+  the Makefile sets the tag.
+- `metis verify --post --slice phase-2-ws-2.1`: ALL GREEN.
