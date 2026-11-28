@@ -44,16 +44,16 @@ type Session struct {
 	NodeName   string       `json:"node_name"`
 	Profile    string       `json:"profile"`
 	Credential string       `json:"credential"`
-	Repo      string       `json:"repo"`
-	Branch    string       `json:"branch"`
-	Slice     string       `json:"slice"`
-	Mode      SessionMode  `json:"mode"`
-	Argv      []string     `json:"argv"`
-	State     SessionState `json:"state"`
-	StartedAt time.Time    `json:"started_at"`
-	EndedAt   *time.Time   `json:"ended_at"`
-	ExitCode  *int         `json:"exit_code"`
-	Sync      SyncState    `json:"sync"`
+	Repo       string       `json:"repo"`
+	Branch     string       `json:"branch"`
+	Slice      string       `json:"slice"`
+	Mode       SessionMode  `json:"mode"`
+	Argv       []string     `json:"argv"`
+	State      SessionState `json:"state"`
+	StartedAt  time.Time    `json:"started_at"`
+	EndedAt    *time.Time   `json:"ended_at"`
+	ExitCode   *int         `json:"exit_code"`
+	Sync       SyncState    `json:"sync"`
 }
 
 // ListSessionsResponse is the body of GET /api/v1/sessions, and the shape
