@@ -22,7 +22,7 @@ type PasswordReader interface {
 }
 
 // maxSecret bounds a secret read from standard input.
-const maxSecret = 32 << 10
+const maxSecret = 64 << 10
 
 // secretFlags are flag names that would carry a secret. A secret in an
 // argument shows in the process list and the shell's history, so each is

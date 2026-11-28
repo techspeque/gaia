@@ -251,9 +251,21 @@ func TestCredsBadInput(t *testing.T) {
 	if code, _, errOut := runCreds(c, runOpts{}, Creds, "add", "k", "--kind", "api_key", "--provider", "anthropic"); code != 1 || len(d.writes()) != 0 || !strings.Contains(errOut, "printf") {
 		t.Errorf("empty stdin: %d %s", code, errOut)
 	}
+	if maxSecret != 64<<10 {
+		t.Errorf("stdin bound %d, want 64 KiB", maxSecret)
+	}
 	big := strings.Repeat("x", maxSecret+1)
 	if code, _, _ := runCreds(c, runOpts{stdin: big}, Creds, "add", "k", "--kind", "api_key", "--provider", "anthropic"); code != 1 || len(d.writes()) != 0 {
 		t.Errorf("oversized stdin: %d", code)
+	}
+	// Between 32 and 64 KiB, and at the bound itself, the value is sent whole.
+	for _, n := range []int{40000, maxSecret} {
+		d, c := newCredsDaemon(t)
+		v := strings.Repeat("y", n)
+		code, _, errOut := runCreds(c, runOpts{stdin: v}, Creds, "add", "k", "--kind", "api_key", "--provider", "anthropic")
+		if code != 0 || !strings.Contains(d.body("POST "+core.CredentialsPath), `"secret":"`+v+`"`) {
+			t.Errorf("%d-byte stdin: exit %d: %s", n, code, errOut)
+		}
 	}
 }
 
