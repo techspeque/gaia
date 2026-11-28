@@ -135,11 +135,21 @@ func (c *Client) do(ctx context.Context, method, path string, out any) (int, err
 }
 
 // send sends in, when not nil, as JSON with method to path over hc and
-// decodes a 2xx body into out, as do does.
+// decodes a 2xx body into out, as do does. A body that carries a secret
+// (core.WireMarshaler) is encoded with MarshalWire, the one encoding that
+// holds the value; any other with encoding/json.
 func (c *Client) send(ctx context.Context, hc *http.Client, method, path string, in, out any) (int, error) {
 	var body io.Reader
 	if in != nil {
-		b, err := json.Marshal(in)
+		var (
+			b   []byte
+			err error
+		)
+		if w, ok := in.(core.WireMarshaler); ok {
+			b, err = w.MarshalWire()
+		} else {
+			b, err = json.Marshal(in)
+		}
 		if err != nil {
 			return 0, err
 		}

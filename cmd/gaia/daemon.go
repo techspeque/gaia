@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/techspeque/gaia/internal/core"
+	"github.com/techspeque/gaia/internal/creds"
 	"github.com/techspeque/gaia/internal/host"
 	"github.com/techspeque/gaia/internal/logging"
 	gnet "github.com/techspeque/gaia/internal/net"
@@ -78,6 +79,7 @@ func runHost(args []string, stderr io.Writer, goos string) int {
 	fs.Var(&allow, "allow", "tailnet peer allowed to call the API: user@example.com, tag:NAME or node:NAME; repeatable; needs --tailnet")
 	allowFile := fs.String("allow-file", "", "file of allowed tailnet peers, one per line, # comments; needs --tailnet")
 	authKeyFile := fs.String("auth-key-file", "", "file holding the tailnet auth key, not group or other readable (else $GAIA_AUTHKEY or $TS_AUTHKEY); needs --tailnet")
+	keyFileFlag := fs.String("key-file", "", "the credential store's key file, outside the state directory (default: <user config dir>/gaia/store.key)")
 	beat := fs.Duration("heartbeat-interval", host.DefaultHeartbeatInterval, "how often nodes heartbeat")
 	missed := fs.Int("missed-heartbeats", host.DefaultMissedHeartbeats, "heartbeats a node may miss before it is offline")
 	if err := fs.Parse(args); err != nil {
@@ -127,6 +129,11 @@ func runHost(args []string, stderr io.Writer, goos string) int {
 		fmt.Fprintf(stderr, "gaia host: %v\n", err)
 		return 1
 	}
+	keyFile, err := resolveKeyFile(*keyFileFlag, state)
+	if err != nil {
+		fmt.Fprintf(stderr, "gaia host: %v\n", err)
+		return 1
+	}
 
 	redactor := &logging.Redactor{}
 	var tc tailnetConfig
@@ -167,9 +174,16 @@ func runHost(args []string, stderr io.Writer, goos string) int {
 	}
 	defer func() { _ = l.Close() }()
 
+	vault, err := creds.OpenBuiltin(st, redactor)
+	if err != nil {
+		log.Error("cannot open the credential store", "err", err)
+		return 1
+	}
 	router := &sessionRouter{}
 	srv := host.New(st, host.Options{Version: version, Logger: log, Allowlist: tc.allow,
-		HeartbeatInterval: *beat, MissedHeartbeats: *missed, Nodes: router})
+		HeartbeatInterval: *beat, MissedHeartbeats: *missed, Nodes: router,
+		Name: name, Credentials: vault, KeyFile: keyFile, Registrar: redactor})
+	openCredentials(ctx, srv, keyFile, log)
 	if *withNode {
 		mgr, local, err := openSessions(ctx, state, srv, log)
 		if err != nil {
@@ -231,6 +245,46 @@ func runHost(args []string, stderr io.Writer, goos string) int {
 	}
 	log.Info("host stopped", "exit_code", code)
 	return code
+}
+
+// resolveKeyFile returns the credential store's key file: flag made
+// absolute, else creds.DefaultKeyFilePath. Its place is checked when the
+// store first uses it.
+func resolveKeyFile(flag, state string) (creds.KeyFile, error) {
+	p := flag
+	if p == "" {
+		var err error
+		if p, err = creds.DefaultKeyFilePath(); err != nil {
+			return creds.KeyFile{}, fmt.Errorf("no user configuration directory for the key file (%v); pass --key-file PATH", err)
+		}
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return creds.KeyFile{}, fmt.Errorf("--key-file: %w", err)
+	}
+	st, err := filepath.Abs(state)
+	if err != nil {
+		return creds.KeyFile{}, fmt.Errorf("--state: %w", err)
+	}
+	return creds.KeyFile{Path: abs, StateDir: st}, nil
+}
+
+// openCredentials opens the credential store at start and logs how it
+// stands. A key file that is missing or refused leaves the store locked;
+// the host runs on, and only credential operations fail.
+func openCredentials(ctx context.Context, srv *host.Server, kf creds.KeyFile, log *slog.Logger) {
+	st, err := srv.OpenCredentials(ctx)
+	switch {
+	case err != nil:
+		log.Error("the credential store is locked: its key file cannot be used; credentials cannot be read or changed until it can",
+			"key_file", kf.Path, "err", err)
+	case st.Source == core.StoreSourceNone:
+		log.Info("credential store empty; the key file is made when the first credential is added", "key_file", kf.Path)
+	case st.Locked:
+		log.Warn("the credential store is sealed with a passphrase and is locked: run gaia unlock")
+	default:
+		log.Info("credential store unlocked with the key file", "key_file", kf.Path)
+	}
 }
 
 // resolveTailnet reads the allowlist and the auth key. It returns a non-zero

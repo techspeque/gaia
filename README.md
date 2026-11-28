@@ -236,8 +236,9 @@ agents:
   them. Gaia never writes to `.metis/`.
 - **On each node** the agent CLI must be installed and signed in, and
   `metis` and `git` must be on `PATH`. The node user needs push access to
-  the repository. Until Phase 2, a session inherits the environment of the
-  node user and gets no credentials from the host.
+  the repository. For now a session inherits the environment of the node
+  user and gets no credentials from the host; profiles that lend the
+  host's credentials to a session are on the way.
 - **Exit codes.** `metis launch` and `metis auto` see the agent's exit code.
   When Gaia itself fails they see a code from 90 to 99, for example 93 when
   the branch is not pushed or the node's checkout is dirty. The full table
@@ -245,6 +246,71 @@ agents:
 - **Interrupts.** Ctrl-C on `metis auto` or `metis launch` stops the remote
   session.
 - `metis launch --dry-run` prints the full `gaia run` argv.
+
+## Credentials
+
+The host holds every credential in its built-in encrypted store: agent
+subscription logins and provider API keys. A secret goes in through the
+`gaia` CLI on the host or on any node, and nothing reads it back out: no
+command and no API call returns a secret.
+
+```sh
+# An API key, from a variable, a password manager or a file:
+printf '%s' "$ANTHROPIC_API_KEY" | gaia creds add anthropic-key --kind api_key --provider anthropic
+
+# A Claude subscription token from `claude setup-token`, typed at the prompt
+# (nothing is echoed). --expires is the expiry the token was given.
+gaia creds add claude-a --kind subscription --provider anthropic --expires 2027-11-22
+
+gaia creds list                  # name, kind, provider, client, expiry, rotation
+gaia creds list --events         # who added, rotated and removed what, and where
+printf '%s' "$NEW_TOKEN" | gaia creds rotate claude-a --expires 2028-11-22
+gaia creds remove anthropic-key
+```
+
+- **Secrets come from a prompt or standard input only.** At a terminal,
+  `gaia creds add` and `rotate` ask for the secret without echoing it;
+  otherwise they read all of standard input, ignoring a final newline.
+  A secret given as a flag (`--secret`, `--token`, `--key`, …), as an extra
+  argument or in `$GAIA_SECRET` and the like is refused: arguments stay in
+  the process list and shell history.
+- **From a node.** Run the same commands on any node. The node passes the
+  request to the host and keeps nothing; the event records the node's name.
+- **Kinds.** `api_key` stays on the host. `subscription` is bound to the
+  client it was issued to: `--client` defaults to the provider's one
+  client (`claude` for `anthropic`, `opencode` for `openai`).
+- **Rotate** replaces the secret, records when, and sets the expiry to
+  `--expires` (none when it is left out). `remove` refuses a credential a
+  profile's pool still names.
+
+### The key file
+
+The store's key is a file, `~/.config/gaia/store.key` on Linux and
+`~/Library/Application Support/gaia/store.key` on macOS (change it with
+`gaia host --key-file PATH`). The host makes it, at mode 0600 in a 0700
+directory, when the first credential is added, and opens the store from it
+by itself at every start, so a host restarted after a reboot needs no one.
+It must lie outside the state directory: a backup of the state directory
+alone opens no credential, so back the key file up separately. A key file
+that is group- or world-readable, owned by another user or inside the
+state directory is refused. Anyone who can read your user's files can read
+the key file, and so the store.
+
+### The passphrase option
+
+```sh
+gaia unlock --set-passphrase     # asks twice; the key file is removed
+gaia unlock                      # after each host restart
+```
+
+With a passphrase the store starts locked at every host restart until
+`gaia unlock`, run on the host machine. While it is locked, credentials
+cannot be added, rotated, removed or lent to a session; `gaia nodes`,
+`gaia ls` and `gaia creds list` keep working. The passphrase is read from
+a prompt without echo, or from standard input, and is never stored.
+Running `gaia unlock --set-passphrase` again changes it. `gaia service
+install host` takes `--key-file`, and the unit it writes names at most the
+key file's path, never a key or a passphrase.
 
 ## Running as a service
 

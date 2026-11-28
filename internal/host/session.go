@@ -52,7 +52,7 @@ const recordTimeout = 10 * time.Second
 
 // sessionRoutes adds the session API to mux. Reports from nodes on the
 // tailnet are on the tailnet mux only.
-func (s *Server) sessionRoutes(mux *http.ServeMux, socket bool) {
+func (s *Server) sessionRoutes(mux *patternMux, socket bool) {
 	mux.HandleFunc(core.SessionsPath, s.methods(map[string]handler{
 		http.MethodGet:  s.listSessionsHTTP,
 		http.MethodPost: s.startSessionHTTP,

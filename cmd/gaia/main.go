@@ -31,6 +31,9 @@ const usage = `usage: gaia <command> [flags]
                                 also join a tailnet and serve the API on it;
                                 the auth key comes from $GAIA_AUTHKEY,
                                 $TS_AUTHKEY or --auth-key-file, never a flag
+       [--key-file PATH]        the credential store's key file (default
+                                <user config dir>/gaia/store.key, made
+                                when the first credential is added)
        [--heartbeat-interval D] [--missed-heartbeats N]
                                 how often nodes heartbeat, and how many they
                                 may miss before they are offline
@@ -61,6 +64,19 @@ const usage = `usage: gaia <command> [flags]
   stop SESSION                  stop a session (SIGTERM, SIGKILL after 10s)
   logs SESSION [-f|--follow]    print a session's output; --follow until
                                 the session ends
+  creds add NAME --kind subscription|api_key --provider P [--client C]
+        [--expires DATE]        add a credential to the host's store; the
+                                secret comes from a prompt or standard
+                                input, never an argument or a variable
+  creds list [-o text|json] [--events]
+                                list credentials (never a secret), or who
+                                added, rotated and removed them, and where
+  creds rotate NAME [--expires DATE]
+                                replace a credential's secret, as for add
+  creds remove NAME             remove a credential and its secret
+  unlock [--set-passphrase]     unlock the host's credential store when it
+                                is sealed with a passphrase; or seal it
+                                with a new passphrase (removes the key file)
   service install (host [--node] [--tailnet ...] | node --host NAME)
                                 run the daemon as a user service (systemd
                                 user unit or launchd agent) and start it
@@ -99,6 +115,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cli.Stop(args[1:], cliEnv(stdout, stderr))
 	case "logs":
 		return cli.Logs(args[1:], cliEnv(stdout, stderr))
+	case "creds":
+		return cli.Creds(args[1:], cliEnv(stdout, stderr))
+	case "unlock":
+		return cli.Unlock(args[1:], cliEnv(stdout, stderr))
 	case "service":
 		return runService(args[1:], stdout, stderr, runtime.GOOS)
 	case "supervise":

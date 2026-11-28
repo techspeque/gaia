@@ -502,3 +502,46 @@ func TestPassphraseParamsBounded(t *testing.T) {
 		t.Error("two NewKEK calls share a salt")
 	}
 }
+
+// TestBuiltinSealed: Sealed names the store's key source with no key, on a
+// locked store, and reads only the envelope.
+func TestBuiltinSealed(t *testing.T) {
+	ctx := context.Background()
+	m := newMem()
+	b, err := OpenBuiltin(m, &recorder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src, err := b.Sealed(ctx); err != nil || src != "" {
+		t.Fatalf("fresh store: %q, %v; want none", src, err)
+	}
+	if err := b.Unlock(ctx, pass("pw")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Put(ctx, credID(1), sk("value")); err != nil {
+		t.Fatal(err)
+	}
+	b.Lock()
+	m.calls = 0
+	if src, err := b.Sealed(ctx); err != nil || src != SourcePassphrase {
+		t.Fatalf("passphrase store: %q, %v", src, err)
+	}
+	if m.calls != 1 {
+		t.Fatalf("Sealed made %d storage calls, want 1 (the envelope)", m.calls)
+	}
+	if !b.Locked() {
+		t.Fatal("Sealed unlocked the store")
+	}
+
+	kb, _ := unlocked(t, newMem(), keyFile(t))
+	if src, err := kb.Sealed(ctx); err != nil || src != SourceKeyFile {
+		t.Fatalf("key file store: %q, %v", src, err)
+	}
+
+	bad := newMem()
+	bad.env = []byte("not json")
+	bb, _ := OpenBuiltin(bad, &recorder{})
+	if _, err := bb.Sealed(ctx); !errors.Is(err, ErrDecrypt) {
+		t.Fatalf("broken envelope: %v, want ErrDecrypt", err)
+	}
+}

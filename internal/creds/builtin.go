@@ -82,6 +82,26 @@ func (b *Builtin) Locked() bool {
 	return b.dek == nil
 }
 
+// Sealed returns the name of the key source the store is sealed with
+// (SourceKeyFile or SourcePassphrase), or "" when the store has no
+// envelope yet. It reads only the envelope's source name, needs no key,
+// and works on a locked store, so the host knows at start whether it can
+// open the store by itself.
+func (b *Builtin) Sealed(ctx context.Context) (string, error) {
+	raw, err := b.st.BuiltinEnvelope(ctx)
+	if isCode(err, core.CodeNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var env envelope
+	if err := json.Unmarshal(raw, &env); err != nil || env.V != envelopeVersion {
+		return "", newError(ErrDecrypt, "the credential store's envelope does not decode")
+	}
+	return env.Source, nil
+}
+
 // Lock drops the data key.
 func (b *Builtin) Lock() {
 	b.mu.Lock()
@@ -253,6 +273,10 @@ func (b *Builtin) Delete(ctx context.Context, ref string) error {
 	}
 	return b.st.DeleteBuiltinSealed(ctx, ref)
 }
+
+// LockedError returns the error every operation on a locked store returns,
+// for a caller that refuses an operation before reaching the store.
+func LockedError() error { return lockedError() }
 
 func lockedError() error {
 	return newError(ErrLocked, "the credential store is locked: run gaia unlock")

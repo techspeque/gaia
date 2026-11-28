@@ -232,4 +232,44 @@ None.
 
 ## Report
 
-Filled at implementation.
+- Added: `internal/core/credstore.go` (store status, unlock and
+  set-passphrase requests with `MarshalWire`, credential event types,
+  paths), `internal/store/credential_event.go`, `internal/host/creds.go`
+  (credential service, `OpenCredentials`, `Unlock`, `SetPassphrase`,
+  `CredentialSecret`), `internal/node/secrets.go` (`RegisterSecrets`),
+  `cmd/gaia/cli/creds.go` (`gaia creds`, `gaia unlock`, client methods),
+  `testdata/contract/gaia/api-v1/credential-events.json`.
+- Changed: `internal/creds/builtin.go` (`Sealed`, `LockedError`);
+  `internal/host/host.go` (options `Name`, `Credentials`, `KeyFile`,
+  `Registrar`, `Argon2`; `patternMux` records route patterns for the route
+  walk); `internal/host/session.go` (signature only);
+  `cmd/gaia/cli/client.go` (a `core.WireMarshaler` body is sent with
+  `MarshalWire`); `cmd/gaia/cli/attach.go` (`ReadPassword`);
+  `cmd/gaia/cli/nodes.go` (`Env.Getenv`); `cmd/gaia/main.go` (commands,
+  usage); `cmd/gaia/daemon.go` (`--key-file`, store opened at start);
+  `cmd/gaia/node.go` (forwarder wrapped with `RegisterSecrets`);
+  `cmd/gaia/service.go` (`--key-file` passed to the unit); README
+  (Credentials section).
+- Tests: `internal/host/creds_test.go` (lifecycle, bad input, pooled
+  remove, key file restart and loss, passphrase across restart, fresh
+  passphrase store, tailnet enrolment, walk of every pattern of both muxes
+  with GET/HEAD/POST/PUT/PATCH and DELETE, 576 requests);
+  `internal/node/secrets_test.go`; `internal/store/credential_event_test.go`;
+  `internal/creds/builtin_test.go` (`TestBuiltinSealed`);
+  `internal/core/credstore_test.go`; `cmd/gaia/cli/creds_test.go`;
+  `cmd/gaia/creds_test.go` (child-daemon stdin end to end, passphrase end to
+  end, node path end to end); `cmd/gaia/service_test.go`
+  (`TestServiceUnitHoldsNoStoreSecret`).
+- Decisions: the events route is registered as `GET
+  /api/v1/credentials/events`, so a credential named `events` can still be
+  removed. The store is not unlocked at start when it holds nothing, so a
+  fresh host (and every existing daemon test) writes no key file.
+  `gaia creds rotate` without `--expires` clears the expiry, as
+  `RotateCredentialRequest` defines.
+- Checks: `go test -tags ts_omit_peerapiserver ./...` passes; without the
+  tag the two tailnet listener tests fail on tsnet's peer API listener, as
+  the Makefile states, unrelated to this slice.
+- Not done (advisory from 2.2): after `--set-passphrase`, SQLite may still
+  hold the old envelope in freed pages or the WAL; the key file that opened
+  it is removed, so it no longer opens anything. No `secure_delete` or
+  `VACUUM` was added.
