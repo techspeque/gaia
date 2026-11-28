@@ -13,3 +13,7 @@ slices:
       reviewed: false
       review_cycles: 0
       created: ""
+      waiting:
+        reason: 'Deferred by the Human on 2026-11-28: Phase 2 (credentials) is built first, so the gate''s real-agent scenario runs with credentials from Gaia; the gate runs after Phase 2''s workstreams'
+        since: "2026-11-28T16:37:41Z"
+        human: true
