@@ -33,8 +33,8 @@ mixes the two.
 
 ### Rules this decision implies:
 
-1. A subscription credential is bound to a provider client allowlist (e.g. `claude` for Anthropic). Gaia injects it only when the session's argv[0] is on that allowlist. When Metis launches through `gaia run` (ADR-0009), Gaia starts the client itself, so the check applies directly. A session running `metis auto` on a node gets no subscription credentials; its agent sessions should go through `gaia run` instead.
-2. Subscription credentials reach the node in memory at session start and enter only that session's environment. Never written to node disk.
+1. A subscription credential is bound to the client it was issued to: the provider's own CLI (`claude` for Anthropic), or another client the provider lets sign in with that subscription (`opencode` for a ChatGPT login made with opencode). Gaia injects it only when the session's argv[0] is that client. (Amended 2026-11-28. Anthropic allows its subscriptions only in its own client, so a Claude subscription is never given to another client.) When Metis launches through `gaia run` (ADR-0009), Gaia starts the client itself, so the check applies directly. A session running `metis auto` on a node gets no subscription credentials; its agent sessions should go through `gaia run` instead.
+2. Subscription credentials reach the node in memory at session start and enter only that session. Where the client reads a credential from its environment, it is never written to node disk. Where the client reads only its own store, the node imports it with the client's own command into a per-session directory, mode 0700, on memory-backed storage where the OS has one, and deletes the directory when the session has ended and the host holds the result. (Amended 2026-11-28.)
 3. Gaia never sits in the request path of subscription traffic. No proxy, relay or replay.
 4. API keys never leave the host process. Sessions get a base URL on the node forwarder and a session token.
 5. Session tokens are scoped to one session and its profile's credentials, and expire when the session ends.

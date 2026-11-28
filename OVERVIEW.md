@@ -116,7 +116,7 @@ Host, SQLite (ADR-0006):
 | SessionToken | session id, hash, scope (which API-key credentials), expires_at |
 | UsageEvent | session id, credential id, provider, model, tokens in/out, ts |
 
-Node, on disk: git checkouts, session scrollback logs and supervisor state. No credentials.
+Node, on disk: git checkouts, session scrollback logs and supervisor state. No credentials at rest.
 
 ### 2.3 Component Structure
 
@@ -171,9 +171,9 @@ only by `node`.
 
 ### 3.3 Invariants (must ALWAYS hold)
 
-- No secret is written to disk on a node, and no secret appears in a log, a scrollback file, the UI or an API response.
+- No secret is written to disk on a node, except a subscription login in its session's private directory for the session's lifetime (ADR-0003 rule 2), and no secret appears in a log, a scrollback file, the UI or an API response.
 - API keys never leave the host process; agents receive only a session-scoped token.
-- A subscription credential is injected only into a session whose argv[0] is that provider's official CLI.
+- A subscription credential is injected only into a session whose argv[0] is the client that credential was issued to.
 - `gaia run --wait` behaves like a local agent process: streamed output, the agent's exit code, stop on interrupt.
 - Gaia never resets, rebases, stashes or force-pushes a checkout.
 - Gaia never chooses the agent, model or slice.
@@ -232,7 +232,7 @@ Trust boundaries, outermost first:
 0. **Public internet (opt-in only).** With the public link on, anyone can reach the host's UI and API over HTTPS. Gaia signs users in itself (passkeys or OIDC). Read-only by default; typing into or starting a session needs a fresh sign-in check, per session. The proxy and node endpoints are never on the public link (ADR-0011).
 1. **Tailnet.** Only devices on the tailnet reach host or node. Tailnet ACLs restrict which identities may reach the host API. In local-only mode this boundary does not exist; everything is on one machine.
 2. **Host.** Holds every credential. Compromise of the host is compromise of everything; it is the one component to harden.
-3. **Node.** Holds nothing at rest. Receives a subscription credential in memory for a session's lifetime and passes it to that session's environment.
+3. **Node.** Holds nothing at rest. Receives a subscription credential for a session's lifetime and passes it to that session, in its environment or in a private directory removed when the session ends.
 4. **Local socket.** The CLI, and Metis through it, reach the daemon over a user-only socket. Any process running as the user can; that is the same trust as the user's shell.
 5. **Agent session.** Untrusted. Assume it can read its own environment and anything on the node the user can. It reaches Gaia only through the 127.0.0.1 forwarder, with its session token.
 
