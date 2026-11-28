@@ -25,7 +25,7 @@ proxy changes only the auth header and records usage.
 
 ### Rules this decision implies:
 
-1. Routes: `/anthropic`, `/openai`, `/azure/<deployment>`. One upstream per route.
+1. Routes are data. A provider is a row: a route name, an upstream base URL and the header that carries the key. `/anthropic` and `/openai` are rows, and so is any vendor that takes a key in a header, such as the OpenAI-compatible ones. One upstream per route. Providers that sign requests (`/azure/<deployment>`, Bedrock) come in Phase 4. (Amended 2026-11-28.)
 2. Request and response bodies are forwarded byte-for-byte; streaming (SSE) is flushed as it arrives.
 3. The proxy strips the session token and sets the provider's auth header from the credential store.
 4. Usage is read from response bodies and stream events without altering them.

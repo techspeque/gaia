@@ -23,15 +23,15 @@ existing gateway (e.g. Azure API Management).
 
 Define one `creds.Backend` interface (get, put, rotate, delete by reference).
 The registry stores references; backends hold secrets. Phase 2 ships the
-built-in encrypted store and OS keychain; Phase 4 adds Key Vault, Vault and
-Entra ID.
+built-in encrypted store; Phase 4 adds Key Vault, Vault and Entra ID; the OS
+keychain backend comes with the release phase. (Amended 2026-11-28.)
 
 ### Rules this decision implies:
 
 1. The database stores a backend name and reference, never a secret, except inside the built-in store's own encrypted table.
 2. Secrets are fetched per use and held in memory only for the request or session.
 3. Backends are compiled in; no plugin loading at runtime.
-4. Built-in store key comes from the OS keychain where available, otherwise a passphrase at host start.
+4. Built-in store key comes from a key file by default: mode 0600, owned by the daemon's user, outside the state directory, created on first use, so the store opens by itself after a restart. Anyone who can read that user's files can read the store. An operator may opt in to a passphrase instead: the host then starts with the store locked until `gaia unlock`. The OS keychain becomes a further key source with the keychain backend. (Amended 2026-11-28.)
 
 ## Consequences
 
