@@ -172,16 +172,16 @@ func (b *Builtin) Rewrap(ctx context.Context, to KeySource) error {
 // Put seals s for id and stores it under the reference id.String().
 func (b *Builtin) Put(ctx context.Context, id core.CredentialID, s core.Secret) (string, error) {
 	b.reg.Register(s)
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	if b.dek == nil {
+		return "", lockedError()
+	}
 	if id.IsZero() {
 		return "", core.NewError(core.CodeInvalidArgument, "the credential id is zero")
 	}
 	if s.Empty() {
 		return "", core.NewError(core.CodeInvalidArgument, "the secret is empty")
-	}
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	if b.dek == nil {
-		return "", lockedError()
 	}
 	ref := id.String()
 	sealed, err := seal(b.dek, []byte(s.Reveal()), []byte(aadSecret+ref))
@@ -223,13 +223,13 @@ func (b *Builtin) Get(ctx context.Context, ref string) (core.Secret, error) {
 // Rotate replaces the secret under ref with s.
 func (b *Builtin) Rotate(ctx context.Context, ref string, s core.Secret) error {
 	b.reg.Register(s)
-	if s.Empty() {
-		return core.NewError(core.CodeInvalidArgument, "the secret is empty")
-	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	if b.dek == nil {
 		return lockedError()
+	}
+	if s.Empty() {
+		return core.NewError(core.CodeInvalidArgument, "the secret is empty")
 	}
 	if err := checkRef(ref); err != nil {
 		return err

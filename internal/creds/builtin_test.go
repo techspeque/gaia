@@ -236,6 +236,10 @@ func TestBuiltinLocked(t *testing.T) {
 		"rotate": func() error { return b.Rotate(ctx, ref, core.NewSecret("sk-rot")) },
 		"delete": func() error { return b.Delete(ctx, ref) },
 		"rewrap": func() error { return b.Rewrap(ctx, pass("other")) },
+		// Invalid input still reports the lock, not the input (f-035).
+		"put zero id":         func() error { _, err := b.Put(ctx, core.CredentialID{}, core.NewSecret("sk-new")); return err },
+		"put empty secret":    func() error { _, err := b.Put(ctx, credID(2), core.Secret{}); return err },
+		"rotate empty secret": func() error { return b.Rotate(ctx, ref, core.Secret{}) },
 	}
 	before := st.calls
 	for name, op := range ops {
