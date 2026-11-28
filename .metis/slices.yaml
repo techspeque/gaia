@@ -31,6 +31,10 @@ slices:
       reviewed: false
       review_cycles: 1
       created: ""
+      waiting:
+        reason: 'Human decision: the brief mandates DefaultKeyFilePath, which on macOS is ~/Library/Application Support/gaia/store.key, inside the existing default state directory ~/Library/Application Support/gaia; KeyFile.checkPlace therefore refuses the first credential add. Which default-path contract may change to keep the key outside state?'
+        since: "2026-11-28T18:26:01Z"
+        human: true
     - id: phase-2-ws-2.4
       title: Profiles, pools and the profile check in `gaia run`
       type: feat
