@@ -29,8 +29,9 @@ Design decisions:
   `creds.SealedStorage`, that `*store.Store` satisfies structurally with
   byte-slice and string arguments only; the host wires the two in 2.3. The
   store holds ciphertext and an opaque envelope; it knows nothing of keys.
-  Only `creds`'s external test package (`creds_test`) imports `store`, for
-  the end-to-end tests against a real database; no production import.
+  The end-to-end tests against a real database live in `internal/host`
+  (see Out-of-scope touches): `deps_test.go` applies the rule to test files
+  too.
 - **Backend interface** (`creds.Backend`): `Name()`,
   `Put(ctx, id core.CredentialID, s core.Secret) (ref string, err)` (new;
   `conflict` if present), `Get(ctx, ref) (core.Secret, error)`,
@@ -138,8 +139,8 @@ Design decisions:
   file, 0750 dir, inside the state dir (also through a symlink), wrong size
   and not a regular file each refused; missing file with an envelope is
   `ErrNoKey` and is not created.
-- `internal/creds/store_test.go` (external package `creds_test`, real
-  `store.Store`): planted secret absent from every file under the state
+- `internal/host/builtin_store_test.go` (external package `host_test`,
+  real `store.Store` and `logging`): planted secret absent from every file under the state
   dir; close and reopen with the key file; key file removed; log line
   after a fetch is redacted (`logging.New` with the redactor).
 - `internal/store/builtin_test.go`: envelope create/conflict/replace/not
@@ -149,14 +150,21 @@ Design decisions:
 
 ## Out-of-scope touches
 
-None.
+- **What:** one new test file, `internal/host/builtin_store_test.go`
+  (package `host_test`); no production code in `internal/host`.
+  **Where:** `internal/host/`. **Why:** the acceptance criteria need the
+  built-in store over the real SQLite store and the real logger, and
+  `deps_test.go` forbids a leaf (`creds`, `store`) from importing another
+  leaf even in a test; `host` is the one package allowed to import all
+  three. First placed as `internal/creds/store_test.go`, which
+  `TestDependencyRule` failed.
 
 ## Report
 
 - Added: `internal/creds/{backend,errors,keysource,keyfile,keyfile_unix,keyfile_windows,builtin}.go`,
   `internal/store/builtin.go`, migration `0006_builtin_store.sql`; tests
-  `internal/creds/{builtin,keyfile,store}_test.go`,
-  `internal/store/builtin_test.go`.
+  `internal/creds/{builtin,keyfile}_test.go`,
+  `internal/store/builtin_test.go`, `internal/host/builtin_store_test.go`.
 - Changed: `internal/creds/doc.go`, `internal/store/schema_test.go`
   (the two new tables reviewed; `TestBuiltinSchema`), `go.mod`
   (`golang.org/x/crypto v0.58.0` direct; `go.sum` unchanged).

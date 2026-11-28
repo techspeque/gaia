@@ -1,8 +1,9 @@
-package creds_test
+package host_test
 
-// End-to-end tests of the built-in store over the host's real database.
-// Only this test package imports internal/store; internal/creds itself
-// does not (OVERVIEW §2.3).
+// End-to-end tests of the built-in store (internal/creds) over the host's
+// real database (internal/store) and logger (internal/logging). They live
+// here because the host is where those leaves meet: a leaf may not import
+// another (OVERVIEW §2.3), even in a test.
 
 import (
 	"bytes"
