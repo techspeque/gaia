@@ -408,3 +408,12 @@ findings:
       file: internal/creds/builtin.go
       commit: 64f5ecd06c4b292b28ec0b6f3e7335833ca613b1
       evidence: test TestBuiltinLocked
+    - id: f-036
+      date: "2026-11-28"
+      slice: phase-2-ws-2.3
+      severity: P2
+      category: security
+      finding: 'cmd/gaia/cli/creds.go:108 — parseInterleaved resumes flag parsing after flag.Parse consumes --: gaia creds rotate -- k -PLANTED-review-secret prints the secret in an unknown-flag diagnostic instead of refusing the extra positional argument without echo as the brief requires — Preserve end-of-options state and refuse extra positional arguments without their values; add a regression for a dash-prefixed secret after --.'
+      status: open
+      cycle: 1
+      file: cmd/gaia/cli/creds.go
