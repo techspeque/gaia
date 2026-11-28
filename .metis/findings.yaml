@@ -426,6 +426,9 @@ findings:
       severity: P3
       category: behavior
       finding: cmd/gaia/cli/creds.go:25 — maxSecret is 32 KiB whereas the committed brief specifies a 64 KiB stdin bound; a 40000-byte piped value is refused before any request — Implement the agreed stdin bound and test an input between 32 and 64 KiB as well as the upper boundary.
-      status: open
+      status: resolved
+      resolved_by: commit e45bcd62cd6b; test TestCredsBadInput
       cycle: 1
       file: cmd/gaia/cli/creds.go
+      commit: e45bcd62cd6b8123dfbb282886cf7a2be36d6d64
+      evidence: test TestCredsBadInput
