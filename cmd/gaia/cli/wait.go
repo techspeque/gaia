@@ -143,8 +143,14 @@ func runWait(req core.StartSessionRequest, detachOnInterrupt bool, env Env) int 
 		err  error
 	}
 	got := make(chan started, 1)
+	// lending is set while the host waits for a free credential: no
+	// session exists yet, so an interrupt then ends the wait.
+	var lending atomic.Bool
 	go func() {
-		s, err := env.Client.StartSession(ctx, req)
+		s, err := env.Client.StartSession(ctx, req, func(msg string) {
+			lending.Store(true)
+			fmt.Fprintln(env.Stderr, "gaia: "+msg)
+		})
 		got <- started{s, err}
 	}()
 	interrupted := false
@@ -154,6 +160,11 @@ func runWait(req core.StartSessionRequest, detachOnInterrupt bool, env Env) int 
 		case st = <-got:
 			waiting = false
 		case <-ints:
+			if lending.Load() {
+				cancel()
+				fmt.Fprintln(env.Stderr, "gaia: interrupted while waiting for a free credential; no session is started (if one started at that moment, gaia ls lists it)")
+				return exitInterrupted
+			}
 			if detachOnInterrupt {
 				fmt.Fprintln(env.Stderr, "gaia: interrupted while starting; the session, if it starts, runs on (gaia ls lists it)")
 				return exitInterrupted

@@ -146,9 +146,16 @@ func (s *Server) ListSessions(ctx context.Context) ([]core.Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	loans, err := s.st.SessionLoans(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]core.Session, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, apiSession(row, names))
+		sess := apiSession(row, names)
+		l, ok := loans[row.ID]
+		sess.Credential = credentialOf(l, ok)
+		out = append(out, sess)
 	}
 	return out, nil
 }
@@ -163,7 +170,13 @@ func (s *Server) GetSession(ctx context.Context, id core.SessionID) (core.Sessio
 	if err != nil {
 		return core.Session{}, err
 	}
-	return apiSession(row, names), nil
+	l, ok, err := s.st.SessionLoan(ctx, id)
+	if err != nil {
+		return core.Session{}, err
+	}
+	sess := apiSession(row, names)
+	sess.Credential = credentialOf(l, ok)
+	return sess, nil
 }
 
 // StartSession records a new session and starts it on the node req names.
@@ -173,9 +186,10 @@ func (s *Server) GetSession(ctx context.Context, id core.SessionID) (core.Sessio
 // recorded. A node that refuses the session leaves it failed (reason
 // start_failed, or the node's own reason, such as sync_before_failed). A
 // request whose outcome is unknown leaves it lost, to be corrected by the
-// node's next report (reason session_lost). Profiles do not exist yet
-// (phase 1 plan), so naming one is core.CodeNotFound with reason
-// profile_rejected and no session recorded. A repository URL the node
+// node's next report (reason session_lost). A start naming a profile is
+// checked first (resolveProfile) and lent a credential of its pool with its
+// row (lend); each refusal there is reason profile_rejected (usage for no
+// argv and no default) with no session recorded. A repository URL the node
 // would refuse, such as one carrying a credential, is
 // core.CodeInvalidArgument with reason usage and no session recorded, so
 // the URL is never stored or listed.
@@ -192,12 +206,13 @@ func (s *Server) StartSession(ctx context.Context, req core.StartSessionRequest)
 			return core.Session{}, err
 		}
 	}
+	var ps profileStart
 	if req.Profile != "" {
-		return core.Session{}, (&core.Error{
-			Code:    core.CodeNotFound,
-			Message: fmt.Sprintf("no profile named %q: profiles arrive with credentials; run without --profile", req.Profile),
-			Details: map[string]string{"profile": req.Profile},
-		}).WithReason(core.ExitProfileRejected)
+		var err error
+		if ps, err = s.resolveProfile(ctx, req); err != nil {
+			return core.Session{}, err
+		}
+		req.Argv = ps.argv
 	}
 	n, ns, err := s.route(ctx, req.Node)
 	if err != nil {
@@ -211,7 +226,16 @@ func (s *Server) StartSession(ctx context.Context, req core.StartSessionRequest)
 		ID: id, NodeID: n.ID, Profile: req.Profile, RepoRemote: req.Repo, Branch: req.Branch,
 		Mode: req.Mode, Argv: req.Argv, State: core.SessionStarting, StartedAt: s.opts.Now().UTC(),
 	}
-	if err := s.st.CreateSession(ctx, row); err != nil {
+	if req.Profile == "" {
+		err = s.st.CreateSession(ctx, row)
+	} else {
+		var lent core.CredentialID
+		row, lent, err = s.lend(ctx, row, ps, req.WaitCredential)
+		if err == nil {
+			s.log.Info("credential lent", "id", id.String(), "profile", req.Profile, "credential", lent.String())
+		}
+	}
+	if err != nil {
 		return core.Session{}, err
 	}
 	s.log.Info("session starting", "id", id.String(), "node", n.Name, "mode", string(req.Mode), "branch", req.Branch)
@@ -306,9 +330,23 @@ func (s *Server) StopSession(ctx context.Context, id core.SessionID) (core.Sessi
 	if row.State.Terminal() {
 		return s.GetSession(ctx, id)
 	}
+	// A lost session's loan is ended by the stop whatever the node
+	// answers: the person stopping it is done with it.
+	failed := func(err error) (core.Session, error) {
+		if row.State != core.SessionLost || !s.releaseLoan(ctx, id) {
+			return core.Session{}, err
+		}
+		var ce *core.Error
+		if errors.As(err, &ce) {
+			out := *ce
+			out.Message += "; its credential loan is released"
+			return core.Session{}, &out
+		}
+		return core.Session{}, err
+	}
 	_, ns, err := s.routeID(ctx, row.NodeID)
 	if err != nil {
-		return core.Session{}, err
+		return failed(err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, stopTimeout)
 	defer cancel()
@@ -316,13 +354,16 @@ func (s *Server) StopSession(ctx context.Context, id core.SessionID) (core.Sessi
 	if err != nil {
 		var ce *core.Error
 		if errors.As(err, &ce) {
-			return core.Session{}, ce
+			return failed(ce)
 		}
-		return core.Session{}, (&core.Error{
+		return failed((&core.Error{
 			Code:    core.CodeUnavailable,
 			Message: fmt.Sprintf("the session's node cannot be reached: %v", err),
 			Details: map[string]string{"id": id.String()},
-		}).WithReason(core.ExitNodeUnavailable)
+		}).WithReason(core.ExitNodeUnavailable))
+	}
+	if row.State == core.SessionLost {
+		defer s.releaseLoan(ctx, id)
 	}
 	if err := s.apply(ctx, id, nil, got); err != nil && !errors.Is(err, core.NewError(core.CodeConflict, "")) {
 		return core.Session{}, err
@@ -547,6 +588,9 @@ func (s *Server) applyState(ctx context.Context, row store.Session, ns core.Node
 			code = nil
 		}
 		err = s.st.SetSessionExit(ctx, id, store.SessionExit{State: ns.State, ExitCode: code, EndedAt: end})
+		if err == nil {
+			s.loanEnded() // its loan, if any, ended with it
+		}
 	}
 	if err == nil {
 		s.log.Info("session state", "id", id.String(), "from", string(row.State), "to", string(ns.State))

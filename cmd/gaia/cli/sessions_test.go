@@ -310,3 +310,67 @@ func TestLogs(t *testing.T) {
 		}
 	}
 }
+
+// TestRunProfileNoArgv: with --profile, no -- and no argv is a start with
+// an empty argv, for the profile's default.
+func TestRunProfileNoArgv(t *testing.T) {
+	d := newSessionDaemon()
+	id := core.NewSessionID([16]byte{1})
+	var got core.StartSessionRequest
+	d.mux.HandleFunc("POST "+core.SessionsPath, func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		writeJSON(w, http.StatusOK, core.StartSessionResponse{Session: core.Session{ID: id, NodeID: testNode, State: core.SessionRunning}})
+	})
+	c := &Client{Dir: fakeDaemon(t, d)}
+	for _, args := range [][]string{
+		{"--node", "node-b", "--detach", "--profile", "claude-max"},
+		{"--node", "node-b", "--detach", "--profile", "claude-max", "--"},
+	} {
+		got = core.StartSessionRequest{}
+		code, out, errOut := runCmd(Run, c, args...)
+		if code != 0 || out != id.String()+"\n" || len(got.Argv) != 0 || got.Profile != "claude-max" || got.WaitCredential {
+			t.Errorf("%q: exit %d %q %q, request %+v", args, code, out, errOut, got)
+		}
+	}
+}
+
+// TestRunWaitsForCredential: a busy pool is told on stderr and the start
+// is sent again asking the host to wait; its refusal after the wait is 92.
+func TestRunWaitsForCredential(t *testing.T) {
+	for _, comeFree := range []bool{true, false} {
+		d := newSessionDaemon()
+		id := core.NewSessionID([16]byte{1})
+		var waits []bool
+		d.mux.HandleFunc("POST "+core.SessionsPath, func(w http.ResponseWriter, r *http.Request) {
+			var req core.StartSessionRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			waits = append(waits, req.WaitCredential)
+			if !req.WaitCredential {
+				e := (&core.Error{Code: core.CodeUnavailable, Message: `no credential of profile "oc"'s pool (chatgpt) is free`,
+					Details: map[string]string{core.DetailCredentialBusy: "true", core.DetailPool: "chatgpt", core.DetailWait: "10m0s"}}).
+					WithReason(core.ExitProfileRejected)
+				writeJSON(w, http.StatusServiceUnavailable, core.ErrorResponse{Error: e})
+				return
+			}
+			if !comeFree {
+				e := (&core.Error{Code: core.CodeUnavailable, Message: `no credential of profile "oc"'s pool (chatgpt) came free within 10m0s`}).
+					WithReason(core.ExitProfileRejected)
+				writeJSON(w, http.StatusServiceUnavailable, core.ErrorResponse{Error: e})
+				return
+			}
+			writeJSON(w, http.StatusOK, core.StartSessionResponse{Session: core.Session{ID: id, NodeID: testNode, State: core.SessionRunning}})
+		})
+		c := &Client{Dir: fakeDaemon(t, d)}
+		code, out, errOut := runCmd(Run, c, "--node", "node-b", "--detach", "--profile", "oc", "--", "opencode")
+		if len(waits) != 2 || waits[0] || !waits[1] ||
+			!strings.Contains(errOut, "gaia: no credential of profile oc's pool (chatgpt) is free; waiting up to 10m0s for one") {
+			t.Errorf("comeFree %v: requests %v, stderr %q", comeFree, waits, errOut)
+		}
+		if comeFree && (code != 0 || out != id.String()+"\n") {
+			t.Errorf("came free: exit %d %q %q", code, out, errOut)
+		}
+		if !comeFree && (code != int(core.ExitProfileRejected) || !strings.Contains(errOut, "came free within 10m0s")) {
+			t.Errorf("timed out: exit %d %q", code, errOut)
+		}
+	}
+}

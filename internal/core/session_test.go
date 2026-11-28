@@ -90,6 +90,31 @@ func TestStartSessionRequestShape(t *testing.T) {
 	if string(b) != want {
 		t.Errorf("got %s\nwant %s", b, want)
 	}
+	r.WaitCredential = true
+	if b, _ := json.Marshal(r); !strings.HasSuffix(string(b), `"profile":"p","wait_credential":true}`) {
+		t.Errorf("with wait: %s", b)
+	}
+}
+
+// TestStartSessionRequestProfileArgv: an empty argv is valid only with a
+// profile, which then must be a valid name.
+func TestStartSessionRequestProfileArgv(t *testing.T) {
+	r := StartSessionRequest{Node: "n", Mode: SessionHeadless, Profile: "claude-max"}
+	if err := r.Validate(); err != nil {
+		t.Errorf("profile, no argv: %v", err)
+	}
+	r.Argv = []string{""}
+	if err := r.Validate(); !isInvalid(err) {
+		t.Errorf("profile, empty argv[0]: %v", err)
+	}
+	r.Argv, r.Profile = nil, ""
+	if err := r.Validate(); !isInvalid(err) {
+		t.Errorf("no profile, no argv: %v", err)
+	}
+	r.Profile = "Claude Max"
+	if err := r.Validate(); !isInvalid(err) {
+		t.Errorf("bad profile name: %v", err)
+	}
 }
 
 // encodeLikeCLI encodes v the way `gaia nodes -o json` does: two-space

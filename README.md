@@ -236,9 +236,10 @@ agents:
   them. Gaia never writes to `.metis/`.
 - **On each node** the agent CLI must be installed and signed in, and
   `metis` and `git` must be on `PATH`. The node user needs push access to
-  the repository. For now a session inherits the environment of the node
-  user and gets no credentials from the host; profiles that lend the
-  host's credentials to a session are on the way.
+  the repository. A session without `--profile` inherits the environment of
+  the node user. With `--profile` it is lent a credential of the profile's
+  pool (see Profiles); handing the lent credential to the agent on the node
+  is on the way.
 - **Exit codes.** `metis launch` and `metis auto` see the agent's exit code.
   When Gaia itself fails they see a code from 90 to 99, for example 93 when
   the branch is not pushed or the node's checkout is dirty. The full table
@@ -311,6 +312,40 @@ a prompt without echo, or from standard input, and is never stored.
 Running `gaia unlock --set-passphrase` again changes it. `gaia service
 install host` takes `--key-file`, and the unit it writes names at most the
 key file's path, never a key or a passphrase.
+
+## Profiles
+
+A profile names an agent surface (`claude-code` or `opencode`) and a pool
+of credentials, all of one kind and one provider. A session started with
+`--profile` is lent a credential of the pool: the first one, in `--cred`
+order, that is free.
+
+```sh
+gaia profiles add claude-max --surface claude-code --cred claude-a --cred claude-b \
+    --env DISABLE_AUTOUPDATER=1 -- claude --model opus
+gaia profiles list               # name, surface, pool, default argv, env
+gaia run --node gaia-studio --profile claude-max --wait          # the default argv
+gaia run --node gaia-studio --profile claude-max --wait -- claude -p "Fix the test"
+gaia ls -o json                  # each session's "credential" names what it was lent
+gaia profiles remove claude-max
+```
+
+- **Lending.** A login its client refreshes (opencode's ChatGPT login) is
+  lent to one session at a time; a token that is not refreshed (from
+  `claude setup-token`) and an API key may serve several sessions at once.
+  When none is free, `gaia run` says so and waits, up to ten minutes by
+  default (`gaia host --credential-wait DURATION`), then exits 92. A loan
+  ends when its session ends; `gaia stop` on a lost session ends its loan.
+  Loans are kept across host restarts.
+- **The agent must be the surface's client.** `ARGV[0]`'s base name must
+  be `claude` for `claude-code` and `opencode` for `opencode`, else
+  `gaia run` exits 92. So does an unknown profile, a locked store and a
+  pool credential that cannot be read.
+- **`--env` is for settings.** A variable that carries a credential
+  (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, …) is
+  refused; secrets go in `gaia creds add` and the pool.
+- **Without `--profile`** a session runs as before, in the node user's
+  environment, lent nothing.
 
 ## Running as a service
 

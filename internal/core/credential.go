@@ -248,15 +248,51 @@ func ValidateProfile(surface SurfaceName, pool []PoolCredential) error {
 	return nil
 }
 
+// CredentialEnvVars are the environment variables through which the agent
+// CLIs and provider SDKs take a credential. A profile's env template may
+// not set one (it is for settings, never secrets), and a profile session
+// does not inherit one from the node.
+var CredentialEnvVars = []string{
+	"ANTHROPIC_API_KEY",
+	"ANTHROPIC_AUTH_TOKEN",
+	"CLAUDE_CODE_OAUTH_TOKEN",
+	"OPENAI_API_KEY",
+	"OPENROUTER_API_KEY",
+	"GROQ_API_KEY",
+	"MISTRAL_API_KEY",
+	"AZURE_OPENAI_API_KEY",
+	"AWS_BEARER_TOKEN_BEDROCK",
+}
+
+// IsCredentialEnvVar reports whether name is one of CredentialEnvVars,
+// compared without case: Windows variable names are case-insensitive.
+func IsCredentialEnvVar(name string) bool {
+	for _, v := range CredentialEnvVars {
+		if strings.EqualFold(name, v) {
+			return true
+		}
+	}
+	return false
+}
+
 // ValidEnvTemplate returns a CodeInvalidArgument error unless every name in
-// env is a non-empty environment variable name with no '=' or NUL, and
-// every value is valid UTF-8 with no NUL.
+// env is a non-empty environment variable name with no '=' or NUL that is
+// not a credential variable (IsCredentialEnvVar), and every value is valid
+// UTF-8 with no NUL.
 func ValidEnvTemplate(env map[string]string) error {
 	for k, v := range env {
 		if k == "" || strings.ContainsAny(k, "=\x00") || !utf8.ValidString(k) {
 			return &Error{
 				Code:    CodeInvalidArgument,
 				Message: "invalid environment variable name " + quote(k),
+				Details: map[string]string{"name": k},
+			}
+		}
+		if IsCredentialEnvVar(k) {
+			return &Error{
+				Code: CodeInvalidArgument,
+				Message: quote(k) + " carries a credential: a profile's environment is for settings, " +
+					"and a secret goes in the credential store (gaia creds add) and the profile's pool",
 				Details: map[string]string{"name": k},
 			}
 		}

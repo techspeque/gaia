@@ -82,6 +82,7 @@ func runHost(args []string, stderr io.Writer, goos string) int {
 	keyFileFlag := fs.String("key-file", "", "the credential store's key file, outside the state directory (default: <user config dir>/gaia/store.key)")
 	beat := fs.Duration("heartbeat-interval", host.DefaultHeartbeatInterval, "how often nodes heartbeat")
 	missed := fs.Int("missed-heartbeats", host.DefaultMissedHeartbeats, "heartbeats a node may miss before it is offline")
+	lendWait := fs.Duration("credential-wait", host.DefaultLendWait, "how long a profile session start waits for a free credential of the profile's pool")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -90,6 +91,10 @@ func runHost(args []string, stderr io.Writer, goos string) int {
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "gaia host: unexpected argument %q\n", fs.Arg(0))
+		return 2
+	}
+	if *lendWait <= 0 {
+		fmt.Fprintln(stderr, "gaia host: --credential-wait must be greater than zero")
 		return 2
 	}
 	if *beat < 10*time.Millisecond || *missed < 1 {
@@ -182,7 +187,7 @@ func runHost(args []string, stderr io.Writer, goos string) int {
 	router := &sessionRouter{}
 	srv := host.New(st, host.Options{Version: version, Logger: log, Allowlist: tc.allow,
 		HeartbeatInterval: *beat, MissedHeartbeats: *missed, Nodes: router,
-		Name: name, Credentials: vault, KeyFile: keyFile, Registrar: redactor})
+		Name: name, Credentials: vault, KeyFile: keyFile, Registrar: redactor, LendWait: *lendWait})
 	openCredentials(ctx, srv, keyFile, log)
 	if *withNode {
 		mgr, local, err := openSessions(ctx, state, srv, log)

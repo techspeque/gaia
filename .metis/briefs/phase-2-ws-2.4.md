@@ -227,4 +227,38 @@ None.
 
 ## Report
 
-Filled at implementation.
+- Added: `internal/store/loan.go` (`CreateSessionWithLoan`, `EndLoan`,
+  `SessionLoan`, `SessionLoans`, `ErrNoFreeCredential`);
+  `internal/host/profiles.go` (profile API, `resolveProfile`, `lend`,
+  `releaseLoan`, `ClientName`, `DefaultLendWait`);
+  `cmd/gaia/cli/profiles.go` (`gaia profiles`, client methods).
+- Changed: `internal/core/credential.go` (`CredentialEnvVars`,
+  `IsCredentialEnvVar`, `ValidEnvTemplate` refuses them);
+  `internal/core/session.go` (`Session.Credential`,
+  `StartSessionRequest.WaitCredential`, empty argv with a profile,
+  `DetailCredentialBusy/Pool/Wait`); `internal/store/session.go`
+  (`SetSessionExit` ends the loan in its transaction; `insertSession`);
+  `internal/host/host.go` (`Options.LendWait`, loan wake channel, profile
+  routes); `internal/host/session.go` (profile start in place of the Phase
+  1 refusal, credential in list/get, loan wake on a terminal state, stop of
+  a lost session releases its loan); `cmd/gaia/cli/sessions.go` (two-phase
+  start, no argv with `--profile`, usage); `cmd/gaia/cli/wait.go` (waiting
+  line; an interrupt while waiting for a credential leaves);
+  `cmd/gaia/main.go`; `cmd/gaia/daemon.go` (`--credential-wait`);
+  `sessions.json`; `launcher-v1.md`; README (Profiles section).
+- Tests: `internal/store/loan_test.go`, `internal/host/profiles_test.go`
+  (API and tailnet enrolment, each refusal with no row, locked store,
+  default argv, concurrent refreshing and shared lends, wait then start,
+  one-second timeout, restart, lost stop), `cmd/gaia/cli/profiles_test.go`,
+  `cmd/gaia/cli/sessions_test.go` (no argv, two-phase wait),
+  `cmd/gaia/profiles_test.go` (child daemon end to end),
+  `internal/core` (env refusal, request shape, empty argv).
+- Checks: `go test -tags ts_omit_peerapiserver ./...` passes; the new host
+  tests pass with `-race -count=3`.
+- Decisions: the Phase 1 profile test needed no rewrite (an unknown profile
+  is still `not_found` with reason `profile_rejected`); only its comment
+  changed. A profile name in a start request is now validated, so a
+  malformed name is a usage error (98).
+- Observation, not changed: README "The key file" still gives the macOS
+  default as `~/Library/Application Support/gaia/store.key`; 2.3's brief
+  moved it to `.../gaia-keys/store.key`.

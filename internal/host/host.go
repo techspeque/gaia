@@ -77,6 +77,9 @@ type Options struct {
 	// Argon2 are the costs of a new passphrase. Zero:
 	// creds.DefaultArgon2Params.
 	Argon2 creds.Argon2Params
+	// LendWait is how long a profile start that asked to wait waits for a
+	// free credential of its pool. Default: DefaultLendWait.
+	LendWait time.Duration
 }
 
 // Server is the host's registry and API.
@@ -86,6 +89,9 @@ type Server struct {
 	log  *slog.Logger
 	// credMu serialises credential writes and store unlocks.
 	credMu sync.Mutex
+	// loanMu guards loanCh, closed when a loan ends to wake waiting starts.
+	loanMu sync.Mutex
+	loanCh chan struct{}
 }
 
 // New returns a Server over st.
@@ -104,6 +110,9 @@ func New(st *store.Store, opts Options) *Server {
 	}
 	if opts.APIVersion <= 0 {
 		opts.APIVersion = core.APIVersion
+	}
+	if opts.LendWait <= 0 {
+		opts.LendWait = DefaultLendWait
 	}
 	return &Server{st: st, opts: opts, log: opts.Logger}
 }
@@ -222,6 +231,7 @@ func (s *Server) patterns(socket bool) *patternMux {
 	mux.HandleFunc(core.NodesPath+"/{name}", s.methods(map[string]handler{http.MethodDelete: s.removeHTTP}))
 	s.sessionRoutes(mux, socket)
 	s.credentialRoutes(mux, socket)
+	s.profileRoutes(mux)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, core.NewError(core.CodeNotFound, "no such endpoint"))
 	})

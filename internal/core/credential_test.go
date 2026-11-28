@@ -239,6 +239,36 @@ func TestAddProfileRequestValidate(t *testing.T) {
 	}
 }
 
+// TestEnvTemplateRefusesCredentialVariables: every credential variable is
+// refused, in any case, naming only the variable; settings pass.
+func TestEnvTemplateRefusesCredentialVariables(t *testing.T) {
+	const value = "sk-PLANTED-env-value"
+	for _, v := range CredentialEnvVars {
+		for _, name := range []string{v, strings.ToLower(v)} {
+			err := ValidEnvTemplate(map[string]string{name: value})
+			if !isInvalid(err) {
+				t.Errorf("%s: %v, want invalid_argument", name, err)
+				continue
+			}
+			if strings.Contains(err.Error(), value) || !strings.Contains(err.Error(), name) {
+				t.Errorf("%s: message %q", name, err.Error())
+			}
+		}
+		if !IsCredentialEnvVar(v) {
+			t.Errorf("IsCredentialEnvVar(%s) false", v)
+		}
+	}
+	ok := map[string]string{"DISABLE_AUTOUPDATER": "1", "ANTHROPIC_BASE_URL_NOTE": "x", "ANTHROPIC_MODEL": "opus"}
+	if err := ValidEnvTemplate(ok); err != nil {
+		t.Errorf("settings refused: %v", err)
+	}
+	r := AddProfileRequest{Name: "p", Surface: SurfaceClaudeCode, Pool: []string{"a"},
+		Env: map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": value}}
+	if err := r.Validate(); !isInvalid(err) {
+		t.Errorf("AddProfileRequest with a token variable: %v", err)
+	}
+}
+
 func TestAddCredentialRequestValidate(t *testing.T) {
 	s := NewSecretPayload(NewSecret("v"))
 	if err := (AddCredentialRequest{Name: "claude-a", Kind: KindSubscription, Provider: "anthropic", Client: "claude", Secret: s}).Validate(); err != nil {
