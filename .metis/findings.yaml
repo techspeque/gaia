@@ -417,3 +417,12 @@ findings:
       status: open
       cycle: 1
       file: cmd/gaia/cli/creds.go
+    - id: f-037
+      date: "2026-11-28"
+      slice: phase-2-ws-2.3
+      severity: P3
+      category: behavior
+      finding: cmd/gaia/cli/creds.go:25 — maxSecret is 32 KiB whereas the committed brief specifies a 64 KiB stdin bound; a 40000-byte piped value is refused before any request — Implement the agreed stdin bound and test an input between 32 and 64 KiB as well as the upper boundary.
+      status: open
+      cycle: 1
+      file: cmd/gaia/cli/creds.go
