@@ -31,10 +31,6 @@ slices:
       reviewed: false
       review_cycles: 0
       created: ""
-      waiting:
-        reason: Plan §2.6 task 1 needs the installed opencode CLI run (throwaway HOME, planted fake API-key login, private XDG_DATA_HOME/config dir; auth import/export, run, --standalone, file modes) before any code; this session is denied permission to run opencode — allow it, or run the check and record it in docs/agents.md?
-        since: "2026-11-28T23:10:27Z"
-        human: true
     - id: phase-2-ws-2.7
       title: Session tokens and the host proxy
       type: feat
