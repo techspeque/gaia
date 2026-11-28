@@ -157,7 +157,7 @@ only by `node`.
 
 - Translating between provider API formats. Pass-through only (ADR-0005).
 - Proxying, replaying or relaying subscription (OAuth) traffic (ADR-0003).
-- Giving subscription credentials to any client other than the provider's own CLI (ADR-0003).
+- Giving a subscription credential to any client other than the one it was issued to (ADR-0003).
 - Patching, forking or wrapping agent CLIs beyond argv and environment.
 - Any public internet listener other than the opt-in public link for the UI and API (ADR-0011).
 - A hosted Gaia service, accounts on our side, or telemetry.
