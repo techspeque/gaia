@@ -144,12 +144,6 @@ func TestSecretPayloadDecodeRefusals(t *testing.T) {
 	for _, in := range []string{`"` + Redacted + `"`, `42`, `null`, `{"v":"x"}`, `["x"]`} {
 		var p SecretPayload
 		err := json.Unmarshal([]byte(in), &p)
-		if in == "null" { // decodes as empty, which the requests' Validate refuses
-			if err != nil || !p.Empty() {
-				t.Errorf("null: %v, empty %v", err, p.Empty())
-			}
-			continue
-		}
 		if !errors.Is(err, NewError(CodeInvalidArgument, "")) {
 			t.Errorf("%s: %v, want invalid_argument", in, err)
 		}

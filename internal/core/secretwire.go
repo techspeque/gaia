@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 )
@@ -57,11 +58,14 @@ func (SecretPayload) MarshalJSON() ([]byte, error) { return []byte(`"` + Redacte
 // MarshalWire encodes the value as a JSON string.
 func (p SecretPayload) MarshalWire() ([]byte, error) { return json.Marshal(p.s.Reveal()) }
 
-// UnmarshalJSON reads the value from a JSON string. The literal Redacted is
-// refused, so a payload encoded with MarshalJSON by mistake is never taken
+// UnmarshalJSON reads the value from a JSON string. JSON null and the
+// literal Redacted are refused, so a payload encoded with MarshalJSON by mistake is never taken
 // as a secret.
 func (p *SecretPayload) UnmarshalJSON(b []byte) error {
 	var v string
+	if string(bytes.TrimSpace(b)) == "null" {
+		return NewError(CodeInvalidArgument, "a secret must be a JSON string")
+	}
 	if err := json.Unmarshal(b, &v); err != nil {
 		return NewError(CodeInvalidArgument, "a secret must be a JSON string")
 	}
