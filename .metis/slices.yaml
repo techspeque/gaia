@@ -31,10 +31,6 @@ slices:
       reviewed: false
       review_cycles: 0
       created: ""
-      waiting:
-        reason: Plan §2.5 task 1 needs the installed claude CLI run (throwaway HOME, fake CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_BASE_URL on a local test upstream) before any code; this session is denied permission to run claude — allow it, or run the check and record it in docs/agents.md?
-        since: "2026-11-28T21:12:38Z"
-        human: true
     - id: phase-2-ws-2.6
       title: Subscription injection through a private directory (opencode)
       type: feat
