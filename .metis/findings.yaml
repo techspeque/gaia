@@ -402,6 +402,9 @@ findings:
       severity: P3
       category: behavior
       finding: internal/creds/builtin.go:175 and :226 — Put with a zero ID or empty secret and Rotate with an empty secret return invalid_argument while locked, contrary to the brief requirement that every locked operation returns ErrLocked. Reproduced by TestReviewLockedInvalidInputs using a Go overlay; all three cases fail while making zero storage calls. Keep Register first, then check the locked state before input validation in both methods; add regression cases for these invalid inputs while locked.
-      status: open
+      status: resolved
+      resolved_by: commit 64f5ecd06c4b; test TestBuiltinLocked
       cycle: 1
       file: internal/creds/builtin.go
+      commit: 64f5ecd06c4b292b28ec0b6f3e7335833ca613b1
+      evidence: test TestBuiltinLocked
