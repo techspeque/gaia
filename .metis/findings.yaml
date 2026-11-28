@@ -384,3 +384,12 @@ findings:
       file: cmd/gaia/cli/wait.go
       commit: 11de2c9852036dcddb13d994d327a0c65899fb8d
       evidence: test TestWaitStalledLogStream
+    - id: f-034
+      date: "2026-11-28"
+      slice: phase-2-ws-2.1
+      severity: P3
+      category: protocol
+      finding: internal/core/secretwire.go:65 — SecretPayload.UnmarshalJSON accepts JSON null with no error and replaces the payload with an empty secret; internal/core/secretwire_test.go:147 explicitly permits this, contrary to the brief non-string refusal requirement (.metis/briefs/phase-2-ws-2.1.md:137). Request Validate rejects the empty value, so this is a wire-type contract deviation rather than an authentication bypass. Reject null with invalid_argument at decode and change the null test to require that error.
+      status: open
+      cycle: 1
+      file: internal/core/secretwire.go

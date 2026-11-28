@@ -27,9 +27,9 @@ slices:
       reviewer: codex/gpt-6-astra
       plan: .metis/plans/phase-2-plan.md
       plan_section: §2.1
-      coded: true
+      coded: false
       reviewed: false
-      review_cycles: 0
+      review_cycles: 1
       created: ""
     - id: phase-2-ws-2.2
       title: Backend interface and the built-in encrypted store
