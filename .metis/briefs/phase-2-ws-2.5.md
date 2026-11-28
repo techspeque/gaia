@@ -120,6 +120,7 @@ Design decisions:
   - cmd/gaia/sessions.go
   - cmd/gaia/daemon.go
   - cmd/gaia/inject_test.go
+  - cmd/gaia/cli/client_test.go
   - testdata/fakeagent/main.go
   - testdata/contract/gaia/api-v1/nodes.json
   - docs/agents.md
