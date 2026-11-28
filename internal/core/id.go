@@ -7,8 +7,10 @@ import (
 
 // Id prefixes. The string form of an id is "<prefix>_<body>".
 const (
-	NodeIDPrefix    = "node"
-	SessionIDPrefix = "sess"
+	NodeIDPrefix       = "node"
+	SessionIDPrefix    = "sess"
+	CredentialIDPrefix = "cred"
+	ProfileIDPrefix    = "prof"
 )
 
 // idAlphabet is lowercase Crockford base32: no i, l, o or u.
@@ -89,6 +91,84 @@ func (id SessionID) MarshalText() ([]byte, error) {
 // UnmarshalText parses the id's string form.
 func (id *SessionID) UnmarshalText(b []byte) error {
 	v, err := ParseSessionID(string(b))
+	if err != nil {
+		return err
+	}
+	*id = v
+	return nil
+}
+
+// CredentialID identifies a credential. The zero value is not a valid id.
+type CredentialID struct{ s string }
+
+// ProfileID identifies a profile. The zero value is not a valid id.
+type ProfileID struct{ s string }
+
+// NewCredentialID builds a CredentialID from 16 caller-supplied random bytes.
+func NewCredentialID(b [16]byte) CredentialID {
+	return CredentialID{CredentialIDPrefix + "_" + encodeIDBody(b)}
+}
+
+// NewProfileID builds a ProfileID from 16 caller-supplied random bytes.
+func NewProfileID(b [16]byte) ProfileID { return ProfileID{ProfileIDPrefix + "_" + encodeIDBody(b)} }
+
+// ParseCredentialID parses the string form of a CredentialID.
+func ParseCredentialID(s string) (CredentialID, error) {
+	if err := parseID(CredentialIDPrefix, s); err != nil {
+		return CredentialID{}, err
+	}
+	return CredentialID{s}, nil
+}
+
+// ParseProfileID parses the string form of a ProfileID.
+func ParseProfileID(s string) (ProfileID, error) {
+	if err := parseID(ProfileIDPrefix, s); err != nil {
+		return ProfileID{}, err
+	}
+	return ProfileID{s}, nil
+}
+
+// String returns the id's string form, or "" for the zero value.
+func (id CredentialID) String() string { return id.s }
+
+// IsZero reports whether id is the zero value.
+func (id CredentialID) IsZero() bool { return id.s == "" }
+
+// MarshalText encodes the id as its string form. The zero value is refused.
+func (id CredentialID) MarshalText() ([]byte, error) {
+	if id.IsZero() {
+		return nil, invalidID(CredentialIDPrefix, "", "empty id")
+	}
+	return []byte(id.s), nil
+}
+
+// UnmarshalText parses the id's string form.
+func (id *CredentialID) UnmarshalText(b []byte) error {
+	v, err := ParseCredentialID(string(b))
+	if err != nil {
+		return err
+	}
+	*id = v
+	return nil
+}
+
+// String returns the id's string form, or "" for the zero value.
+func (id ProfileID) String() string { return id.s }
+
+// IsZero reports whether id is the zero value.
+func (id ProfileID) IsZero() bool { return id.s == "" }
+
+// MarshalText encodes the id as its string form. The zero value is refused.
+func (id ProfileID) MarshalText() ([]byte, error) {
+	if id.IsZero() {
+		return nil, invalidID(ProfileIDPrefix, "", "empty id")
+	}
+	return []byte(id.s), nil
+}
+
+// UnmarshalText parses the id's string form.
+func (id *ProfileID) UnmarshalText(b []byte) error {
+	v, err := ParseProfileID(string(b))
 	if err != nil {
 		return err
 	}

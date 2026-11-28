@@ -106,11 +106,15 @@ const maxNodeNameLen = 63
 // ValidNodeName returns a CodeInvalidArgument error unless name has the
 // form of a DNS label: 1 to 63 of a-z, 0-9 and '-', not starting or ending
 // with '-'.
-func ValidNodeName(name string) error {
+func ValidNodeName(name string) error { return validLabel("node", name) }
+
+// validLabel returns a CodeInvalidArgument error, naming what as the kind
+// of name, unless name has the form of a DNS label (ValidNodeName).
+func validLabel(what, name string) error {
 	bad := func(reason string) error {
 		return &Error{
 			Code:    CodeInvalidArgument,
-			Message: "invalid node name " + quote(name) + ": " + reason,
+			Message: "invalid " + what + " name " + quote(name) + ": " + reason,
 			Details: map[string]string{"name": name},
 		}
 	}
