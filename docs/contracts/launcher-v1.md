@@ -26,9 +26,16 @@ gaia run --node NODE [--profile PROFILE] [--repo URL] [--branch BRANCH]
   refreshes is lent to one session at a time, so a start may wait for one,
   up to the host's `--credential-wait` (ten minutes by default), saying so
   on stderr. `ARGV[0]`'s base name must be the client of the profile's
-  surface (`claude` for `claude-code`, `opencode` for `opencode`). With a
-  profile, `-- ARGV…` may be left out to run the profile's default argv;
-  with neither, `gaia run` exits 98.
+  surface (`claude` for `claude-code`, `opencode` for `opencode`). A
+  profile session does not inherit the node user's credential, base-URL
+  or client configuration-directory variables (such as
+  `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `CLAUDE_CONFIG_DIR`), so no
+  login already on the node is used. A Claude Code subscription is given
+  to `claude` in `CLAUDE_CODE_OAUTH_TOKEN`, with `CLAUDE_CONFIG_DIR` set to
+  a private, empty directory removed when the session ends. A profile
+  session needs a node at API v2 or later. With a profile, `-- ARGV…` may
+  be left out to run the profile's default argv; with neither, `gaia run`
+  exits 98.
 - Standard input is not forwarded.
 
 ## What the caller sees
@@ -55,7 +62,7 @@ Codes 90 to 99 are Gaia's own. No agent CLI Metis supports uses them.
 | 93 | `sync_before_failed` | The caller's branch is ahead of the remote, or the node's checkout is dirty or cannot fast-forward | no |
 | 94 | `sync_after_failed` | The agent finished but the node could not push its commits; they are in the node's checkout | yes |
 | 95 | `session_lost` | The node or the session's supervisor became unreachable and the outcome is unknown | unknown |
-| 96 | `version_mismatch` | CLI, host and node versions are incompatible | no |
+| 96 | `version_mismatch` | CLI, host and node versions are incompatible, or `--profile` names a node too old to be given a credential (API v1) | no |
 | 97 | `start_failed` | The node could not start `ARGV[0]` (not installed, not executable) | no |
 | 98 | `usage` | Bad flags or arguments to `gaia run` | no |
 | 99 | `internal` | Any other Gaia failure | unknown |

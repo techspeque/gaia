@@ -28,11 +28,14 @@ const (
 
 // openSessions opens the session manager of a daemon whose state directory
 // is state, reporting to reporter, and returns it with its host-facing
-// side. The supervisor is this binary's `gaia supervise`. Agents run with
-// the daemon's environment, as there are no credentials yet (phase 1
-// plan): a session with a repository in the node's checkout of it, under
-// the state directory, any other in the user's home directory.
-func openSessions(ctx context.Context, state string, reporter node.Reporter, log *slog.Logger) (*node.Manager, *node.LocalSessions, error) {
+// side. The supervisor is this binary's `gaia supervise`. A session without
+// a profile runs with the daemon's environment; one with a profile with
+// the daemon's environment cleared of every credential, base-URL and
+// configuration-directory variable, and its lent secret, which is
+// registered with reg, the daemon's log redactor (in local-only mode the
+// host's). A session with a repository runs in the node's checkout of it,
+// under the state directory, any other in the user's home directory.
+func openSessions(ctx context.Context, state string, reporter node.Reporter, reg core.SecretRegistrar, log *slog.Logger) (*node.Manager, *node.LocalSessions, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, nil, fmt.Errorf("locating this binary for the session supervisor: %w", err)
@@ -60,7 +63,7 @@ func openSessions(ctx context.Context, state string, reporter node.Reporter, log
 	if err != nil {
 		return nil, nil, fmt.Errorf("opening the session manager: %w", err)
 	}
-	return m, &node.LocalSessions{Manager: m, WorkDir: home, Env: os.Environ}, nil
+	return m, &node.LocalSessions{Manager: m, WorkDir: home, Env: os.Environ, Registrar: reg}, nil
 }
 
 // sessionRouter is the host's host.NodeRouter: the host's own node

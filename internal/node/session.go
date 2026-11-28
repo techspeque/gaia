@@ -34,6 +34,7 @@ const (
 	recordFile    = "session.json"
 	supervisorLog = "supervisor.log"
 	supervisorDir = "sv"
+	clientDir     = "client"
 	recordVersion = 1
 )
 
@@ -120,6 +121,10 @@ type StartSpec struct {
 	Env []string
 	// Secrets are values redacted from the scrollback.
 	Secrets []string
+	// ClientDir asks for the session's private client configuration
+	// directory (Manager.ClientDir): created empty at 0700 before the
+	// supervisor starts, removed when the session ends.
+	ClientDir bool
 	// Rows and Cols are the initial terminal size of an interactive session.
 	Rows, Cols uint16
 	// Grace is how long a stop waits after SIGTERM; 0 means the default.
@@ -294,8 +299,13 @@ func OpenManager(ctx context.Context, cfg ManagerConfig) (*Manager, error) {
 	if err := m.makeRoom(0); err != nil {
 		log.Warn("scrollback over its total bound with only live sessions left", "err", err)
 	}
-	// Sessions that ended before their push ran, under the last daemon.
 	for _, rec := range m.recs {
+		// A session that ended under the last daemon, or while none ran,
+		// keeps no private client directory.
+		if rec.State.Terminal() {
+			m.removeClientDir(rec.SessionID)
+		}
+		// Sessions that ended before their push ran, under the last daemon.
 		if rec.State.Terminal() && rec.Sync == core.SyncPending {
 			m.startFinish(rec)
 		}
@@ -403,6 +413,22 @@ func (m *Manager) SessionDir(id core.SessionID) string {
 }
 
 func (m *Manager) dir(id core.SessionID) string { return filepath.Join(m.cfg.Dir, id.String()) }
+
+// ClientDir is the private client configuration directory of the session
+// with id (StartSpec.ClientDir), in its session directory. A profile
+// session's client keeps its configuration, and any login it makes, there
+// for the session's lifetime only (ADR-0003 rule 2).
+func (m *Manager) ClientDir(id core.SessionID) string {
+	return filepath.Join(m.cfg.Dir, id.String(), clientDir)
+}
+
+// removeClientDir removes the session's private client directory, if any:
+// the session has ended. Callers hold mu or own the session.
+func (m *Manager) removeClientDir(id core.SessionID) {
+	if err := os.RemoveAll(m.ClientDir(id)); err != nil {
+		m.log.Warn("cannot remove the session's private client directory", "session", id.String(), "err", err)
+	}
+}
 
 // List returns every session the node keeps, oldest first.
 func (m *Manager) List() []SessionInfo {
@@ -540,6 +566,16 @@ func (m *Manager) Start(ctx context.Context, spec StartSpec) (SessionInfo, error
 		release()
 		_ = os.RemoveAll(dir)
 		return SessionInfo{}, err
+	}
+	if spec.ClientDir {
+		// Created after the record, so a daemon that dies here leaves a
+		// session whose end removes it.
+		if err := os.Mkdir(m.ClientDir(spec.ID), 0o700); err != nil {
+			m.mu.Unlock()
+			release()
+			_ = os.RemoveAll(dir)
+			return SessionInfo{}, fmt.Errorf("creating the session's private client directory: %w", err)
+		}
 	}
 	m.recs[spec.ID] = rec
 	if co != nil {
@@ -975,6 +1011,7 @@ func (m *Manager) transition(rec *record, to core.SessionState, code *int, signa
 		m.releaseHold(rec.SessionID)
 	}
 	if to.Terminal() {
+		m.removeClientDir(rec.SessionID)
 		hook("ended")
 		if err := m.makeRoom(0); err != nil {
 			m.log.Warn("scrollback over its total bound with only live sessions left", "err", err)

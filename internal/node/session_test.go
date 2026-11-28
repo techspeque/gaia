@@ -988,3 +988,189 @@ func TestOpenManagerRefusesBadConfig(t *testing.T) {
 		t.Error("a group-readable root accepted")
 	}
 }
+
+const clientToken = "sk-ant-oat01-client-dir-test-7f3a9c"
+
+// clientStart is a session that reports its private client directory
+// while it runs, with the token in its environment and secrets.
+func clientStart(t *testing.T, m *Manager, steps ...string) StartSpec {
+	spec := newStart(t)
+	dir := m.ClientDir(spec.ID)
+	spec.Argv = append([]string{fakeAgent, "stat:" + dir, "env:CLAUDE_CONFIG_DIR"}, steps...)
+	spec.Env = append(spec.Env, "CLAUDE_CONFIG_DIR="+dir, "CLAUDE_CODE_OAUTH_TOKEN="+clientToken)
+	spec.Secrets = []string{clientToken}
+	spec.ClientDir = true
+	return spec
+}
+
+// noTokenUnder fails if any file under root holds the token.
+func noTokenUnder(t *testing.T, root, token string) {
+	t.Helper()
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Type()&fs.ModeSocket != 0 {
+			return nil
+		}
+		if b, err := os.ReadFile(p); err == nil && strings.Contains(string(b), token) {
+			t.Errorf("%s holds the token", p)
+		}
+		return nil
+	})
+}
+
+func scrollbackOf(t *testing.T, m *Manager, id core.SessionID) string {
+	t.Helper()
+	var b strings.Builder
+	if err := (&LocalSessions{Manager: m}).SessionLogs(ctxT(t), id, 0, false, &b); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+// The private client directory is empty and 0700 while the session runs,
+// and gone when it ends; no file under the root holds the token.
+func TestClientDirLifetime(t *testing.T) {
+	root := newRoot(t)
+	m := openManager(t, baseConfig(root, nil))
+	spec := clientStart(t, m, "env:CLAUDE_CODE_OAUTH_TOKEN", "exit:0")
+	dir := m.ClientDir(spec.ID)
+	if _, err := m.Start(ctxT(t), spec); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, m, spec.ID, core.SessionExited)
+	out := scrollbackOf(t, m, spec.ID)
+	if !strings.Contains(out, dir+" mode=700 entries=0\n") || !strings.Contains(out, "CLAUDE_CONFIG_DIR="+dir+"\n") {
+		t.Errorf("the agent saw:\n%s", out)
+	}
+	if strings.Contains(out, clientToken) || !strings.Contains(out, "CLAUDE_CODE_OAUTH_TOKEN="+core.Redacted) {
+		t.Errorf("scrollback not redacted:\n%s", out)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("client directory after the end: %v", err)
+	}
+	noTokenUnder(t, root, clientToken)
+
+	// Without ClientDir no directory is made.
+	plain := newStart(t, "stat:"+m.ClientDir(newID(t)), "exit:0")
+	plain.Argv[1] = "stat:" + m.ClientDir(plain.ID)
+	if _, err := m.Start(ctxT(t), plain); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, m, plain.ID, core.SessionExited)
+	if out := scrollbackOf(t, m, plain.ID); !strings.Contains(out, " missing\n") {
+		t.Errorf("a session without a client directory saw %q", out)
+	}
+}
+
+// A stopped session's client directory is removed too.
+func TestClientDirRemovedOnStop(t *testing.T) {
+	m := openManager(t, baseConfig(newRoot(t), nil))
+	spec := clientStart(t, m, "sleep:1h")
+	if _, err := m.Start(ctxT(t), spec); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(m.ClientDir(spec.ID)); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("client directory while running: %v %v", fi, err)
+	}
+	if info, err := m.Stop(ctxT(t), spec.ID); err != nil || info.State != core.SessionStopped {
+		t.Fatalf("stop: %+v %v", info, err)
+	}
+	if _, err := os.Stat(m.ClientDir(spec.ID)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("client directory after the stop: %v", err)
+	}
+}
+
+// A daemon restart mid-session leaves the session running with its client
+// directory; the new manager holds no token, no file it reads holds it,
+// and the end under the new manager removes the directory.
+func TestClientDirAcrossRestart(t *testing.T) {
+	root := newRoot(t)
+	cfg := baseConfig(root, nil)
+	m1, err := OpenManager(ctxT(t), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := clientStart(t, m1, "print:started", "echo", "env:CLAUDE_CODE_OAUTH_TOKEN", "exit:0")
+	spec.Mode = core.SessionInteractive
+	if _, err := m1.Start(ctxT(t), spec); err != nil {
+		m1.Close()
+		t.Fatal(err)
+	}
+	m1.Close()
+	noTokenUnder(t, root, clientToken)
+
+	m2 := openManager(t, cfg)
+	if info, err := m2.Get(spec.ID); err != nil || info.State != core.SessionRunning {
+		t.Fatalf("after the restart: %+v %v", info, err)
+	}
+	if fi, err := os.Stat(m2.ClientDir(spec.ID)); err != nil || !fi.IsDir() {
+		t.Fatalf("client directory after the restart: %v", err)
+	}
+	if strings.Contains(fmt.Sprintf("%+v", m2.List()), clientToken) {
+		t.Error("the new manager's sessions show the token")
+	}
+	term, err := (&LocalSessions{Manager: m2}).AttachSession(ctxT(t), spec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := term.Input(ctxT(t), []byte("go\n")); err != nil {
+		t.Fatal(err)
+	}
+	_ = term.Close()
+	waitState(t, m2, spec.ID, core.SessionExited)
+	if out := scrollbackOf(t, m2, spec.ID); strings.Contains(out, clientToken) || !strings.Contains(out, "CLAUDE_CODE_OAUTH_TOKEN="+core.Redacted) {
+		t.Errorf("scrollback:\n%s", out)
+	}
+	if _, err := os.Stat(m2.ClientDir(spec.ID)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("client directory after the end: %v", err)
+	}
+	noTokenUnder(t, root, clientToken)
+}
+
+// A session that ended while no daemon ran, or whose daemon died between
+// recording the end and removing the directory, has it removed by the
+// next manager.
+func TestClientDirRemovedByNewManager(t *testing.T) {
+	root := newRoot(t)
+	cfg := baseConfig(root, nil)
+	m1, err := OpenManager(ctxT(t), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := clientStart(t, m1, "sleep:300ms", "exit:0")
+	if _, err := m1.Start(ctxT(t), spec); err != nil {
+		m1.Close()
+		t.Fatal(err)
+	}
+	m1.Close()
+	// The agent ends while no manager runs.
+	waitFor(t, "the supervisor to record the end", func() bool {
+		st, err := supervise.ReadState(m1.SessionDir(spec.ID))
+		return err == nil && st.Ended()
+	})
+	if _, err := os.Stat(m1.ClientDir(spec.ID)); err != nil {
+		t.Fatalf("client directory before the new manager: %v", err)
+	}
+	m2, err := OpenManager(ctxT(t), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := m2.Get(spec.ID); info.State != core.SessionExited {
+		t.Errorf("state %s, want exited", info.State)
+	}
+	if _, err := os.Stat(m2.ClientDir(spec.ID)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("client directory after the new manager found the end: %v", err)
+	}
+	m2.Close()
+
+	// Recorded ended, directory left behind: the next manager removes it.
+	if err := os.Mkdir(m2.ClientDir(spec.ID), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(m2.ClientDir(spec.ID), ".credentials.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m3 := openManager(t, cfg)
+	if _, err := os.Stat(m3.ClientDir(spec.ID)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a leftover client directory of an ended session: %v", err)
+	}
+}

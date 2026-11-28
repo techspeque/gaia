@@ -179,8 +179,36 @@ Design decisions:
 
 ## Out-of-scope touches
 
-None.
+- `cmd/gaia/cli/client_test.go` (`TestCLIAheadOfDaemon`,
+  `TestDaemonWithoutThisAPI`): the two expected messages named "API v1"
+  literally; with `core.APIVersion` 2, as this brief requires, they now
+  build the version from `core.APIVersion`. Test text only; no behaviour
+  changed.
 
 ## Report
 
-Filled at implementation.
+- Confirmation: recorded in `docs/agents.md` (Claude Code 2.1.332,
+  macOS); every assumption held. `internal/node/claude_confirm_test.go`
+  ran against the installed `claude`: two model requests, both with the
+  fake token.
+- Core: `injection.go` (`Injection`, `LookupInjection`,
+  `SessionRemovedEnvVars`, `IsSessionRemovedEnvVar`, and `ClientName`,
+  which `host.ClientName` now calls); `NodeStartRequest.Profile`
+  (`NodeProfile`) with `MarshalWire`, plain JSON redacted and an empty
+  secret left out; `Validate` refuses a profile with reason
+  `profile_rejected`; `APIVersion` 2, `CredentialsAPIVersion` 2.
+- Host: `nodeProfile` reads the lent subscription's secret after the
+  loan and checks argv[0] against the credential's client again; a
+  failure fails the session (loan ended) with `profile_rejected`. A
+  profile start on a node below API v2 is `version_mismatch` before
+  anything is lent or recorded. A node's `profile_rejected` refusal is
+  passed on. A subscription of a surface with no injection row
+  (opencode) still sends no secret, as before this slice; its injection
+  is its own workstream.
+- Node: `LocalSessions.Registrar`, `SessionHandler(…, reg, …)` registers
+  the secret as soon as it is decoded; `profileEnv`; `StartSpec.ClientDir`
+  and `Manager.ClientDir`, created 0700 after the record and removed on
+  any terminal transition and by `OpenManager` for ended sessions.
+  `SessionClient.call` encodes with `MarshalWire` when the body has one.
+- Fake agent: `environ`, `login`, `stat:PATH`, and `-p TEXT` under the
+  name `claude`.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/techspeque/gaia/internal/core"
@@ -218,6 +219,19 @@ func (s *Server) StartSession(ctx context.Context, req core.StartSessionRequest)
 	if err != nil {
 		return core.Session{}, err
 	}
+	if req.Profile != "" && n.APIVersion < core.CredentialsAPIVersion {
+		// Such a node would drop the profile and run the agent without its
+		// credential: refused before anything is lent or recorded.
+		return core.Session{}, (&core.Error{
+			Code: core.CodeVersionMismatch,
+			Message: fmt.Sprintf("node %q speaks API v%d; a session with a profile needs API v%d or later: install gaia %s on the node and restart `gaia node`",
+				n.Name, n.APIVersion, core.CredentialsAPIVersion, orUnknown(s.opts.Version)),
+			Details: map[string]string{
+				"node": n.Name, "profile": req.Profile,
+				"node_api_version": strconv.Itoa(n.APIVersion), "required_api_version": strconv.Itoa(core.CredentialsAPIVersion),
+			},
+		}).WithReason(core.ExitVersionMismatch)
+	}
 	id, err := newSessionID()
 	if err != nil {
 		return core.Session{}, err
@@ -226,10 +240,10 @@ func (s *Server) StartSession(ctx context.Context, req core.StartSessionRequest)
 		ID: id, NodeID: n.ID, Profile: req.Profile, RepoRemote: req.Repo, Branch: req.Branch,
 		Mode: req.Mode, Argv: req.Argv, State: core.SessionStarting, StartedAt: s.opts.Now().UTC(),
 	}
+	var lent core.CredentialID
 	if req.Profile == "" {
 		err = s.st.CreateSession(ctx, row)
 	} else {
-		var lent core.CredentialID
 		lent, err = s.lend(ctx, row, ps, req.WaitCredential)
 		if err == nil {
 			s.log.Info("credential lent", "id", id.String(), "profile", req.Profile, "credential", lent.String())
@@ -238,10 +252,18 @@ func (s *Server) StartSession(ctx context.Context, req core.StartSessionRequest)
 	if err != nil {
 		return core.Session{}, err
 	}
+	nreq := core.NodeStartRequest{ID: id, Mode: req.Mode, Argv: req.Argv, Repo: req.Repo, Branch: req.Branch}
+	if req.Profile != "" {
+		if nreq.Profile, err = s.nodeProfile(ctx, ps, lent, req.Argv[0]); err != nil {
+			// Nothing was sent: the session never ran, and its loan ends
+			// with it.
+			s.endFailed(context.WithoutCancel(ctx), id)
+			s.log.Warn("a profile session was refused after its loan", "id", id.String(), "profile", req.Profile, "err", err)
+			return core.Session{}, err
+		}
+	}
 	s.log.Info("session starting", "id", id.String(), "node", n.Name, "mode", string(req.Mode), "branch", req.Branch)
-	ns2, err := ns.StartSession(ctx, core.NodeStartRequest{
-		ID: id, Mode: req.Mode, Argv: req.Argv, Repo: req.Repo, Branch: req.Branch,
-	})
+	ns2, err := ns.StartSession(ctx, nreq)
 	if err == nil {
 		if aerr := s.apply(ctx, id, nil, ns2); aerr != nil {
 			s.log.Warn("recording a started session", "id", id.String(), "err", aerr)
@@ -303,6 +325,7 @@ func (s *Server) startFailed(ctx context.Context, id core.SessionID, n core.Node
 // nodeReasons are the reasons a node's refusal of a start may carry to the
 // caller: the start never ran its agent.
 var nodeReasons = map[core.ExitCode]bool{
+	core.ExitProfileRejected:  true,
 	core.ExitSyncBeforeFailed: true,
 	core.ExitStartFailed:      true,
 	core.ExitUsage:            true,

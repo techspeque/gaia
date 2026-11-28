@@ -77,3 +77,35 @@ What it does not confirm:
 - **Linux.** The check ran on macOS only.
 - A successful answer: the upstream refuses every request, so only the
   request was observed.
+
+The same check, case 1 with the planted login as the thing that must not
+be sent, is kept as a test: `internal/node/claude_confirm_test.go` runs the
+installed `claude` and fails unless every model request that reaches the
+test upstream carries the fake token, and the configuration directory
+holds no copy of it afterwards. It is skipped, saying why, when `claude`
+is not on `PATH`. On 2026-11-28, with Claude Code 2.1.332 on macOS, it saw
+two model requests, both with the fake token.
+
+### What Gaia does with it
+
+A session started with a profile whose pool lends a Claude Code
+subscription (`gaia run --profile P -- claude …`) runs with:
+
+- the node user's environment, without any credential variable
+  (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`,
+  `OPENAI_API_KEY` and the others of `core.CredentialEnvVars`), any
+  base-URL variable (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`) or
+  `CLAUDE_CONFIG_DIR`, compared without case;
+- then the profile's env template;
+- then `CLAUDE_CONFIG_DIR` set to `<session dir>/client`, created empty at
+  mode 0700 before the agent starts and removed when the session ends,
+  including by a later daemon that finds it ended;
+- then `CLAUDE_CODE_OAUTH_TOKEN` set to the lent token.
+
+The token reaches the node only inside the host's start request, for an
+`ARGV[0]` whose base name is `claude` (checked on the host and again on
+the node), and is registered with the node's log redactor as the request
+is decoded. It is in the agent's environment and the supervisor's memory,
+never in a file Gaia writes, a log line, the stored scrollback (redacted),
+an API response or an argument list. A session without a profile is
+unchanged: it inherits the node user's environment as it is.

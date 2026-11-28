@@ -233,6 +233,15 @@ func TestVersionNegotiation(t *testing.T) {
 			t.Errorf("v%d message %q lacks %q", c.v, ce.Message, want)
 		}
 	}
+	// At the default host version, a node from before credentials (v1)
+	// registers and keeps its version: profile starts on it are refused
+	// (inject_test.go), others run.
+	sv, _ := newServer(t)
+	old := registerReq("old")
+	old.TailnetIdentity, old.APIVersion = "old-id", core.CredentialsAPIVersion-1
+	if n, err := sv.Register(ctx, old); err != nil || n.APIVersion != 1 {
+		t.Errorf("a v1 node at a v%d host: %+v %v", core.APIVersion, n, err)
+	}
 	// Two behind at the default host version too: never accepted.
 	s2, _ := newServer(t)
 	req := registerReq("n")

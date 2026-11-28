@@ -310,15 +310,74 @@ func (s *Server) resolveProfile(ctx context.Context, req core.StartSessionReques
 	return out, nil
 }
 
+// nodeProfile is the profile part of a start request for a session lent
+// credential lent from ps's pool, to run argv0. A subscription's secret
+// is read from the store (the backend registers it with the redactor
+// before returning it) and goes with the variable of the surface's
+// injection and its configuration-directory variable; an API-key
+// credential, or a subscription of a surface with no injection, sends no
+// secret. argv0 is checked against the credential's
+// client again just before the secret is read (ADR-0003 rule 1). Every
+// refusal is reason profile_rejected.
+func (s *Server) nodeProfile(ctx context.Context, ps profileStart, lent core.CredentialID, argv0 string) (*core.NodeProfile, error) {
+	name := ps.profile.Name
+	surface, ok := core.LookupSurface(ps.profile.Surface)
+	if !ok {
+		return nil, rejected(core.CodeInvalidArgument, name,
+			fmt.Sprintf("profile %q names surface %q, which this host does not know", name, ps.profile.Surface))
+	}
+	out := &core.NodeProfile{Surface: surface.Name, Client: surface.Client, Env: ps.profile.Env}
+	c, err := s.st.GetCredential(ctx, lent)
+	if err != nil {
+		return nil, rejected(core.CodeNotFound, name,
+			fmt.Sprintf("the credential lent to profile %q (id %s) cannot be read: %s", name, lent, errMessage(err)))
+	}
+	if c.Kind != core.KindSubscription {
+		return out, nil
+	}
+	if got := ClientName(argv0); got != c.Client || got != surface.Client {
+		return nil, rejected(core.CodeInvalidArgument, name,
+			fmt.Sprintf("credential %q is a subscription of client %s, not of %q", c.Name, c.Client, argv0),
+			"credential", c.Name, "argv0", argv0)
+	}
+	in, ok := core.LookupInjection(surface.Name, core.KindSubscription)
+	if !ok {
+		// No injection for this surface yet (opencode's is its own
+		// workstream): the secret is not sent, as before injection.
+		return out, nil
+	}
+	s.credMu.Lock()
+	b, err := s.openForWrite(ctx)
+	var secret core.Secret
+	if err == nil {
+		if c.Backend != b.Name() {
+			err = fmt.Errorf("it is held by backend %q, which this host does not run", c.Backend)
+		} else {
+			secret, err = b.Get(ctx, c.BackendRef)
+		}
+	}
+	s.credMu.Unlock()
+	if err == nil && secret.Empty() {
+		err = errors.New("its secret is empty")
+	}
+	if err != nil {
+		msg := fmt.Sprintf("credential %q of profile %q cannot be read: %s", c.Name, name, errMessage(err))
+		if errors.Is(err, creds.ErrLocked) {
+			msg = fmt.Sprintf("profile %q cannot be lent a credential: the credential store is locked; run gaia unlock on the host", name)
+		}
+		return nil, rejected(core.CodeUnavailable, name, msg, "credential", c.Name)
+	}
+	if s.opts.Registrar != nil {
+		s.opts.Registrar.Register(secret) // the backend did; this host's logs need it whatever the backend
+	}
+	out.SecretVar, out.ConfigDirVar = in.SecretVar, in.ConfigDirVar
+	out.Secret = core.NewSecretPayload(secret)
+	return out, nil
+}
+
 // ClientName is the client argv0 runs: its base name, after the last '/'
 // or '\', without a trailing ".exe" in any case.
-func ClientName(argv0 string) string {
-	base := argv0[strings.LastIndexAny(argv0, `/\`)+1:]
-	if len(base) > 4 && strings.EqualFold(base[len(base)-4:], ".exe") {
-		base = base[:len(base)-4]
-	}
-	return base
-}
+func ClientName(argv0 string) string { return core.ClientName(argv0) }
 
 // lend records row with a loan from ps's pool: the first free credential.
 // With none free and wait false it returns at once with the

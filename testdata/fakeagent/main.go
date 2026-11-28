@@ -14,6 +14,14 @@
 //	echo           read one line from stdin, write "got:LINE"
 //	pwd            write the working directory
 //	env:NAME       write "NAME=VALUE", or "NAME unset"
+//	environ        write every environment variable, NAME=VALUE, sorted, one per line
+//	login          write the login a Claude Code client would use: "login=env" when
+//	               CLAUDE_CODE_OAUTH_TOKEN is set, else "login=file:PATH" for
+//	               $CLAUDE_CONFIG_DIR/.credentials.json (with CLAUDE_CONFIG_DIR set)
+//	               or $HOME/.claude/.credentials.json (without) when it exists, else
+//	               "login=none"
+//	stat:PATH      write "PATH mode=MODE entries=N" for a directory, or "PATH missing";
+//	               $NAME in PATH is the variable's value
 //	envsplit:NAME  write "NAME=" and the first half of the value, pause 200 ms,
 //	               then write the second half and a newline: two writes
 //	args           write each argument after "args" on its own line, quoted, and stop
@@ -23,6 +31,10 @@
 //	exit:N         exit with code N
 //
 // "\n" in TEXT is a newline. With no exit step it exits 0.
+//
+// Run under the base name "claude", "-p TEXT" is the steps "login" and
+// "env:CLAUDE_CODE_OAUTH_TOKEN", as a headless Claude Code would
+// authenticate; TEXT is ignored.
 package main
 
 import (
@@ -31,6 +43,8 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -43,6 +57,9 @@ func main() {
 	var winch chan os.Signal
 	in := bufio.NewReader(os.Stdin)
 	args := os.Args[1:]
+	if filepath.Base(os.Args[0]) == "claude" {
+		args = claudeArgs(args)
+	}
 	for i, step := range args {
 		name, arg, _ := strings.Cut(step, ":")
 		switch name {
@@ -95,6 +112,23 @@ func main() {
 			} else {
 				out(arg + " unset\n")
 			}
+		case "environ":
+			env := os.Environ()
+			slices.Sort(env)
+			for _, kv := range env {
+				out(kv + "\n")
+			}
+		case "login":
+			out("login=" + login() + "\n")
+		case "stat":
+			arg = os.ExpandEnv(arg)
+			fi, err := os.Stat(arg)
+			if err != nil {
+				out(arg + " missing\n")
+				break
+			}
+			entries, _ := os.ReadDir(arg)
+			out(fmt.Sprintf("%s mode=%o entries=%d\n", arg, fi.Mode().Perm(), len(entries)))
 		case "envsplit":
 			v := os.Getenv(arg)
 			out(arg + "=" + v[:len(v)/2])
@@ -131,6 +165,40 @@ func main() {
 			fail("unknown step %q", step)
 		}
 	}
+}
+
+// claudeArgs replaces "-p TEXT" with the steps a headless Claude Code
+// login check stands for.
+func claudeArgs(args []string) []string {
+	var outArgs []string
+	for i := 0; i < len(args); i++ {
+		if args[i] == "-p" {
+			outArgs = append(outArgs, "login", "env:CLAUDE_CODE_OAUTH_TOKEN")
+			i++ // TEXT
+			continue
+		}
+		outArgs = append(outArgs, args[i])
+	}
+	return outArgs
+}
+
+// login is the login Claude Code would use (docs/agents.md): the token
+// variable first, then the credentials file of its configuration
+// directory.
+func login() string {
+	if _, ok := os.LookupEnv("CLAUDE_CODE_OAUTH_TOKEN"); ok {
+		return "env"
+	}
+	var p string
+	if dir, ok := os.LookupEnv("CLAUDE_CONFIG_DIR"); ok {
+		p = filepath.Join(dir, ".credentials.json")
+	} else {
+		p = filepath.Join(os.Getenv("HOME"), ".claude", ".credentials.json")
+	}
+	if _, err := os.Stat(p); err == nil {
+		return "file:" + p
+	}
+	return "none"
 }
 
 func out(s string) {

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"errors"
 	"maps"
 	"strconv"
@@ -58,17 +59,84 @@ func NodeSessionLogsPath(id SessionID) string { return NodeSessionPath(id) + "/l
 
 // NodeStartRequest is the body of a POST on NodeSessionsPath: the session
 // the host has recorded, to start under the id the host chose. Repo and
-// Branch, both set or both "", name the checkout it runs in.
+// Branch, both set or both "", name the checkout it runs in. Profile is
+// set for a session started with a profile. A request with a secret
+// carries it: encode it with MarshalWire.
 type NodeStartRequest struct {
-	ID     SessionID   `json:"id"`
-	Mode   SessionMode `json:"mode"`
-	Argv   []string    `json:"argv"`
-	Repo   string      `json:"repo,omitempty"`
-	Branch string      `json:"branch,omitempty"`
+	ID      SessionID    `json:"id"`
+	Mode    SessionMode  `json:"mode"`
+	Argv    []string     `json:"argv"`
+	Repo    string       `json:"repo,omitempty"`
+	Branch  string       `json:"branch,omitempty"`
+	Profile *NodeProfile `json:"profile,omitempty"`
+}
+
+// NodeProfile is what a node needs of a profile to start its session
+// (ADR-0003 rule 2): the surface and its client, the profile's env
+// template, and, for a subscription, the lent secret and the variable it
+// goes in (SecretVar). ConfigDirVar, when set, is pointed at a private,
+// empty directory for the session. Secret is empty for a profile that
+// lends no subscription.
+//
+// Its encoding/json form shows Redacted in the secret's place, and leaves
+// out an empty secret; MarshalWire encodes the value.
+type NodeProfile struct {
+	Surface      SurfaceName       `json:"surface"`
+	Client       string            `json:"client"`
+	Env          map[string]string `json:"env,omitempty"`
+	SecretVar    string            `json:"secret_var,omitempty"`
+	ConfigDirVar string            `json:"config_dir_var,omitempty"`
+	Secret       SecretPayload     `json:"secret"`
+}
+
+// MarshalJSON encodes p with Redacted for a secret, and no secret field
+// when it is empty.
+func (p NodeProfile) MarshalJSON() ([]byte, error) {
+	type meta NodeProfile // no methods: plain encoding
+	b, err := json.Marshal(meta(p))
+	if err != nil || !p.Secret.Empty() {
+		return b, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(b, &fields); err != nil {
+		return nil, err
+	}
+	delete(fields, "secret")
+	return json.Marshal(fields)
+}
+
+// MarshalWire encodes p with its secret value.
+func (p NodeProfile) MarshalWire() ([]byte, error) {
+	if p.Secret.Empty() {
+		return p.MarshalJSON()
+	}
+	type meta NodeProfile
+	return marshalWithSecret(meta(p), p.Secret)
+}
+
+// MarshalWire encodes r with its profile's secret value. It is how the
+// host sends a start to a node.
+func (r NodeStartRequest) MarshalWire() ([]byte, error) {
+	type meta NodeStartRequest
+	b, err := json.Marshal(meta(r))
+	if err != nil || r.Profile == nil || r.Profile.Secret.Empty() {
+		return b, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(b, &fields); err != nil {
+		return nil, err
+	}
+	p, err := r.Profile.MarshalWire()
+	if err != nil {
+		return nil, err
+	}
+	fields["profile"] = p
+	return json.Marshal(fields)
 }
 
 // Validate returns a CodeInvalidArgument error unless r carries an id, a
-// valid mode, a repo and a branch together or neither, and a valid argv.
+// valid mode, a repo and a branch together or neither, a valid argv, and
+// a valid profile if any. A profile refused is reason profile_rejected.
 func (r NodeStartRequest) Validate() error {
 	if r.ID.IsZero() {
 		return NewError(CodeInvalidArgument, "start request without a session id")
@@ -83,7 +151,65 @@ func (r NodeStartRequest) Validate() error {
 			Details: map[string]string{"mode": string(r.Mode)},
 		}
 	}
-	return ValidArgv(r.Argv)
+	if err := ValidArgv(r.Argv); err != nil {
+		return err
+	}
+	if r.Profile != nil {
+		return r.Profile.validate(r.Argv[0])
+	}
+	return nil
+}
+
+// validate refuses, with reason profile_rejected, a profile of an unknown
+// surface, a client that is not the surface's or not argv0's base name
+// (ADR-0003 rule 1), an invalid env template, a secret without its
+// variable or a variable without a secret, and a secret or configuration
+// directory variable that is not the surface's injection's.
+func (p *NodeProfile) validate(argv0 string) error {
+	refuse := func(msg string, kv ...string) error {
+		d := map[string]string{"surface": string(p.Surface), "argv0": argv0}
+		for i := 0; i+1 < len(kv); i += 2 {
+			d[kv[i]] = kv[i+1]
+		}
+		return (&Error{Code: CodeInvalidArgument, Message: msg, Details: d}).WithReason(ExitProfileRejected)
+	}
+	s, ok := LookupSurface(p.Surface)
+	if !ok {
+		return refuse("the profile names surface " + quote(string(p.Surface)) + ", which this node does not know")
+	}
+	if p.Client != s.Client {
+		return refuse("the profile's client "+quote(p.Client)+" is not surface "+string(s.Name)+"'s ("+s.Client+")", "client", p.Client)
+	}
+	if got := ClientName(argv0); got != p.Client {
+		return refuse("the profile runs "+p.Client+", not "+quote(argv0), "client", p.Client)
+	}
+	if err := ValidEnvTemplate(p.Env); err != nil {
+		var ce *Error
+		if errors.As(err, &ce) {
+			return ce.WithReason(ExitProfileRejected)
+		}
+		return err
+	}
+	if p.Secret.Empty() != (p.SecretVar == "") {
+		return refuse("a profile's secret and its variable go together")
+	}
+	if p.SecretVar != "" {
+		in, ok := LookupInjection(p.Surface, KindSubscription)
+		if !ok || in.SecretVar != p.SecretVar {
+			return refuse("the secret variable "+quote(p.SecretVar)+" is not surface "+string(s.Name)+"'s", "secret_var", p.SecretVar)
+		}
+	}
+	if p.ConfigDirVar != "" {
+		known := false
+		for _, in := range Injections {
+			known = known || (in.Surface == p.Surface && in.ConfigDirVar == p.ConfigDirVar)
+		}
+		if !known {
+			return refuse("the configuration directory variable "+quote(p.ConfigDirVar)+" is not surface "+string(s.Name)+"'s",
+				"config_dir_var", p.ConfigDirVar)
+		}
+	}
+	return nil
 }
 
 // NodeSession is a session as a node reports it to the host in answer to a

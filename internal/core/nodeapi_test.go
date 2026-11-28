@@ -1,7 +1,12 @@
 package core
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -48,6 +53,124 @@ func TestWithReason(t *testing.T) {
 	}
 	if !errors.Is(r, NewError(CodeUnavailable, "")) {
 		t.Error("code changed")
+	}
+}
+
+const testToken = "sk-ant-oat01-test-token-0123456789"
+
+func profileRequest() NodeStartRequest {
+	return NodeStartRequest{
+		ID: NewSessionID([16]byte{9}), Mode: SessionHeadless, Argv: []string{"/usr/bin/claude", "-p", "hi"},
+		Profile: &NodeProfile{
+			Surface: SurfaceClaudeCode, Client: "claude", Env: map[string]string{"ANTHROPIC_MODEL": "m"},
+			SecretVar: "CLAUDE_CODE_OAUTH_TOKEN", ConfigDirVar: "CLAUDE_CONFIG_DIR",
+			Secret: NewSecretPayload(NewSecret(testToken)),
+		},
+	}
+}
+
+func TestNodeStartRequestSecretRedacted(t *testing.T) {
+	r := profileRequest()
+	for _, s := range []string{
+		fmt.Sprintf("%v", r), fmt.Sprintf("%+v", r), fmt.Sprintf("%#v", r),
+		fmt.Sprintf("%v", *r.Profile), fmt.Sprintf("%+v", *r.Profile), fmt.Sprintf("%#v", *r.Profile),
+	} {
+		if strings.Contains(s, testToken) {
+			t.Errorf("formatted request shows the secret: %s", s)
+		}
+	}
+	b, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), testToken) || !strings.Contains(string(b), `"secret":"`+Redacted+`"`) {
+		t.Errorf("JSON: %s", b)
+	}
+	// The plain form is never taken as a secret.
+	var back NodeStartRequest
+	if err := json.Unmarshal(b, &back); err == nil {
+		t.Error("the redacted form decoded as a secret")
+	}
+}
+
+func TestNodeStartRequestMarshalWire(t *testing.T) {
+	r := profileRequest()
+	b, err := r.MarshalWire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), testToken) {
+		t.Fatalf("wire form lacks the secret: %s", b)
+	}
+	var back NodeStartRequest
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&back); err != nil {
+		t.Fatal(err)
+	}
+	if err := back.Validate(); err != nil {
+		t.Fatalf("round-tripped request: %v", err)
+	}
+	p := back.Profile
+	if p == nil || p.Secret.Secret().Reveal() != testToken || p.SecretVar != "CLAUDE_CODE_OAUTH_TOKEN" ||
+		p.ConfigDirVar != "CLAUDE_CONFIG_DIR" || p.Client != "claude" || p.Surface != SurfaceClaudeCode ||
+		p.Env["ANTHROPIC_MODEL"] != "m" || back.ID != r.ID || !slices.Equal(back.Argv, r.Argv) {
+		t.Errorf("round trip: %+v %+v", back, p)
+	}
+}
+
+func TestNodeStartRequestNoSecret(t *testing.T) {
+	r := profileRequest()
+	r.Profile.Secret, r.Profile.SecretVar = SecretPayload{}, ""
+	for name, enc := range map[string]func() ([]byte, error){
+		"json": func() ([]byte, error) { return json.Marshal(r) },
+		"wire": r.MarshalWire,
+	} {
+		b, err := enc()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), `"secret"`) {
+			t.Errorf("%s: an empty secret is encoded: %s", name, b)
+		}
+		var back NodeStartRequest
+		if err := json.Unmarshal(b, &back); err != nil || back.Validate() != nil || !back.Profile.Secret.Empty() {
+			t.Errorf("%s: %v %+v", name, err, back.Profile)
+		}
+	}
+	// Without a profile the request is as before.
+	plain := NodeStartRequest{ID: r.ID, Mode: r.Mode, Argv: r.Argv}
+	b, _ := plain.MarshalWire()
+	if strings.Contains(string(b), "profile") {
+		t.Errorf("no profile: %s", b)
+	}
+}
+
+func TestNodeStartRequestValidateProfile(t *testing.T) {
+	for name, mut := range map[string]func(r *NodeStartRequest){
+		"argv0 not the client":   func(r *NodeStartRequest) { r.Argv[0] = "/usr/bin/opencode" },
+		"argv0 a lookalike":      func(r *NodeStartRequest) { r.Argv[0] = "claude-wrapper" },
+		"client not the surface": func(r *NodeStartRequest) { r.Profile.Client = "opencode"; r.Argv[0] = "opencode" },
+		"unknown surface":        func(r *NodeStartRequest) { r.Profile.Surface = "nope" },
+		"secret without var":     func(r *NodeStartRequest) { r.Profile.SecretVar = "" },
+		"var without secret":     func(r *NodeStartRequest) { r.Profile.Secret = SecretPayload{} },
+		"another secret var":     func(r *NodeStartRequest) { r.Profile.SecretVar = "ANTHROPIC_API_KEY" },
+		"non-credential var":     func(r *NodeStartRequest) { r.Profile.SecretVar = "PATH" },
+		"another config dir var": func(r *NodeStartRequest) { r.Profile.ConfigDirVar = "HOME" },
+		"template credential":    func(r *NodeStartRequest) { r.Profile.Env = map[string]string{"anthropic_api_key": "x"} },
+	} {
+		r := profileRequest()
+		mut(&r)
+		err := r.Validate()
+		var ce *Error
+		if !errors.As(err, &ce) || ce.Code != CodeInvalidArgument || ce.Details[DetailReason] != "profile_rejected" {
+			t.Errorf("%s: %v, want invalid_argument with reason profile_rejected", name, err)
+		}
+	}
+	r := profileRequest()
+	r.Argv[0] = `C:\tools\claude.exe`
+	if err := r.Validate(); err != nil {
+		t.Errorf("claude.exe: %v", err)
 	}
 }
 

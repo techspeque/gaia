@@ -184,7 +184,10 @@ func nodeDaemon(cfg nodeConfig, log *slog.Logger) int {
 
 	// Sessions first: those that outlived the last daemon are found again
 	// and reported once the host is reachable (ADR-0008 rule 4).
-	mgr, local, err := openSessions(ctx, cfg.state, hostClient, log)
+	if cfg.redactor == nil {
+		cfg.redactor = &logging.Redactor{}
+	}
+	mgr, local, err := openSessions(ctx, cfg.state, hostClient, cfg.redactor, log)
 	if err != nil {
 		log.Error("cannot start the node's sessions", "err", err)
 		return 1
@@ -192,9 +195,6 @@ func nodeDaemon(cfg nodeConfig, log *slog.Logger) int {
 	defer mgr.Close()
 	go mgr.Run(ctx)
 
-	if cfg.redactor == nil {
-		cfg.redactor = &logging.Redactor{}
-	}
 	served := make(chan error, 1)
 	go func() {
 		fwd := node.Forwarder(base, transport, cfg.host, link, log)
@@ -243,7 +243,7 @@ func nodeDaemon(cfg nodeConfig, log *slog.Logger) int {
 	}
 	apiDone := make(chan error, 1)
 	go func() {
-		apiDone <- serveHTTP(ctx, tl, node.SessionHandler(local, hostPeerCheck(t, cfg.host), log), log)
+		apiDone <- serveHTTP(ctx, tl, node.SessionHandler(local, cfg.redactor, hostPeerCheck(t, cfg.host), log), log)
 	}()
 	defer func() { <-apiDone }()
 

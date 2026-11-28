@@ -6,8 +6,14 @@ import (
 )
 
 // APIVersion is the host HTTP API version this binary speaks. It changes
-// only on a breaking change to the API.
-const APIVersion = 1
+// only on a breaking change to the API. Version 2 adds the profile, and
+// its lent secret, to a node's start request.
+const APIVersion = 2
+
+// CredentialsAPIVersion is the oldest node API version that takes a
+// profile in a start request. The host starts a profile session only on a
+// node registered at it or later.
+const CredentialsAPIVersion = 2
 
 // APIPrefix is the path prefix of every host API route.
 const APIPrefix = "/api/v1"
