@@ -140,6 +140,7 @@ type capture struct {
 	ev sseParser
 
 	eof, failed bool // the body was read to its end; a read failed
+	malformed   bool // a streamed event's data was not JSON
 	peak        int  // the most bytes held at once, for tests
 	st          usageState
 }
@@ -210,6 +211,9 @@ func (c *capture) result() usageState {
 			c.plain(body)
 		}
 	default:
+		c.st.complete = false
+	}
+	if c.malformed { // a completing event after a malformed one does not make it whole
 		c.st.complete = false
 	}
 	c.buf = nil
@@ -344,7 +348,8 @@ func (c *capture) event(name string, data []byte) {
 	}
 	var d doc
 	if json.Unmarshal(data, &d) != nil {
-		return // not usage; a malformed stream ends incomplete
+		c.malformed = true // a malformed stream ends incomplete
+		return
 	}
 	typ := d.Type
 	if typ == "" {

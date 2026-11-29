@@ -192,6 +192,14 @@ func TestUsageUnknownCounts(t *testing.T) {
 		{"stream cut before message_stop", "anthropic", 200, sse, cut(anthStream, "event: message_stop"), "claude-test-model-2"},
 		{"stream cut before DONE", "openai", 200, sse, cut(oaStream, "data: [DONE]"), "gpt-test-model-2"},
 		{"malformed stream", "anthropic", 200, sse, []byte("event: message_start\ndata: {not json\n\n"), ""},
+		{"malformed delta then message_stop", "anthropic", 200, sse, []byte(
+			"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\n" +
+				"event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":\n\n" +
+				"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"), "m"},
+		{"malformed chunk then DONE", "openai", 200, sse, []byte(
+			"data: {\"model\":\"m\",\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":1}}\n\n" +
+				"data: {\"model\":\"m\",\"usage\":\n\n" +
+				"data: [DONE]\n\n"), "m"},
 		{"unknown encoding", "anthropic", 200, map[string]string{"Content-Type": "application/json", "Content-Encoding": "br"}, anth, ""},
 		{"error with no usage", "openai", 429, json, []byte(`{"error":{"type":"rate_limit","message":"invented"}}`), ""},
 		{"empty", "openai", 200, json, nil, ""},
@@ -284,7 +292,7 @@ func (b *bigBody) Read(p []byte) (int, error) {
 		default:
 			b.pending = bytes.Repeat([]byte("y"), 32<<10)
 		}
-		if rem := b.n - b.sent; len(b.pending) > rem {
+		if rem := b.n - b.sent; !b.sse && len(b.pending) > rem { // a stream ends on a whole event
 			b.pending = b.pending[:rem]
 		}
 	}
@@ -294,7 +302,7 @@ func (b *bigBody) Read(p []byte) (int, error) {
 }
 
 // tail ends a big stream properly, so its counts are complete. The body
-// before it may stop mid-event: the blank line ends that event.
+// before it ends on a whole event: a malformed one would void the counts.
 var bigTail = []byte("\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":99}}\n\n" +
 	"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
 
