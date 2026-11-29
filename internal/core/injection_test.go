@@ -1,6 +1,8 @@
 package core
 
 import (
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -12,33 +14,73 @@ func TestLookupInjectionClaudeCode(t *testing.T) {
 	}
 	want := Injection{Surface: SurfaceClaudeCode, Kind: KindSubscription,
 		SecretVar: "CLAUDE_CODE_OAUTH_TOKEN", ConfigDirVar: "CLAUDE_CONFIG_DIR"}
-	if in != want {
+	if !reflect.DeepEqual(in, want) {
 		t.Errorf("%+v, want %+v", in, want)
+	}
+	if in.DirectoryForm() {
+		t.Error("claude-code's injection is in the directory form")
 	}
 	for _, c := range []struct {
 		s SurfaceName
 		k CredentialKind
-	}{{SurfaceClaudeCode, KindAPIKey}, {SurfaceOpencode, KindSubscription}, {"nope", KindSubscription}} {
+	}{{SurfaceClaudeCode, KindAPIKey}, {SurfaceOpencode, KindAPIKey}, {"nope", KindSubscription}} {
 		if _, ok := LookupInjection(c.s, c.k); ok {
 			t.Errorf("%s/%s has an injection", c.s, c.k)
 		}
 	}
 }
 
-func TestInjectionSecretVarIsACredentialVar(t *testing.T) {
+// The opencode row is the directory form confirmed in docs/agents.md: no
+// variable carries the login; the four XDG base directories are private;
+// import and export with --standalone, and --standalone after run.
+func TestLookupInjectionOpencode(t *testing.T) {
+	in, ok := LookupInjection(SurfaceOpencode, KindSubscription)
+	if !ok {
+		t.Fatal("no opencode subscription injection")
+	}
+	want := Injection{
+		Surface: SurfaceOpencode, Kind: KindSubscription,
+		StoreDirVars: []string{"XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"},
+		ImportArgv:   []string{"auth", "import", "--standalone"},
+		ExportArgv:   []string{"auth", "export", "--standalone"},
+		RunArgs:      []string{"--standalone"},
+	}
+	if !reflect.DeepEqual(in, want) {
+		t.Errorf("%+v, want %+v", in, want)
+	}
+	if !in.DirectoryForm() || in.SecretVar != "" || in.ConfigDirVar != "" {
+		t.Errorf("opencode's injection is not the directory form alone: %+v", in)
+	}
+	names := map[string]bool{}
+	for _, v := range in.StoreDirVars {
+		names[StoreDirName(v)] = true
+	}
+	if !reflect.DeepEqual(names, map[string]bool{"data": true, "config": true, "state": true, "cache": true}) {
+		t.Errorf("store directory names %v", names)
+	}
+}
+
+func TestInjectionRows(t *testing.T) {
 	for _, in := range Injections {
-		if !IsCredentialEnvVar(in.SecretVar) {
-			t.Errorf("%s/%s: secret variable %s is not a credential variable", in.Surface, in.Kind, in.SecretVar)
-		}
 		if _, ok := LookupSurface(in.Surface); !ok {
 			t.Errorf("injection of unknown surface %s", in.Surface)
+		}
+		if in.DirectoryForm() == (in.SecretVar != "") {
+			t.Errorf("%s/%s: want a secret variable or store directories, exactly one", in.Surface, in.Kind)
+		}
+		if in.SecretVar != "" && !IsCredentialEnvVar(in.SecretVar) {
+			t.Errorf("%s/%s: secret variable %s is not a credential variable", in.Surface, in.Kind, in.SecretVar)
+		}
+		if in.DirectoryForm() && (len(in.ImportArgv) == 0 || len(in.ExportArgv) == 0) {
+			t.Errorf("%s/%s: a directory form without its import or export", in.Surface, in.Kind)
 		}
 	}
 }
 
 func TestSessionRemovedEnvVars(t *testing.T) {
 	removed := SessionRemovedEnvVars()
-	want := append(append([]string{}, CredentialEnvVars...), "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "CLAUDE_CONFIG_DIR")
+	want := append(append([]string{}, CredentialEnvVars...), "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "CLAUDE_CONFIG_DIR",
+		"XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME")
 	for _, v := range want {
 		for _, name := range []string{v, strings.ToLower(v), strings.ToUpper(v[:1]) + strings.ToLower(v[1:])} {
 			if !IsSessionRemovedEnvVar(name) {
@@ -49,7 +91,7 @@ func TestSessionRemovedEnvVars(t *testing.T) {
 	if len(removed) != len(want) {
 		t.Errorf("removed %v, want %v", removed, want)
 	}
-	for _, v := range []string{"PATH", "HOME", "TERM", "ANTHROPIC_MODEL", "CLAUDE_CODE_USE_BEDROCK_X", ""} {
+	for _, v := range []string{"PATH", "HOME", "TERM", "ANTHROPIC_MODEL", "CLAUDE_CODE_USE_BEDROCK_X", "XDG_RUNTIME_DIR", ""} {
 		if IsSessionRemovedEnvVar(v) {
 			t.Errorf("%q is removed", v)
 		}
@@ -58,6 +100,29 @@ func TestSessionRemovedEnvVars(t *testing.T) {
 	removed[0] = "PATH"
 	if IsSessionRemovedEnvVar("PATH") {
 		t.Error("SessionRemovedEnvVars returned shared storage")
+	}
+}
+
+func TestWithRunArgs(t *testing.T) {
+	sa := []string{"--standalone"}
+	for _, c := range []struct{ in, want []string }{
+		{[]string{"opencode", "run", "say ok"}, []string{"opencode", "run", "--standalone", "say ok"}},
+		{[]string{"/bin/opencode", "run"}, []string{"/bin/opencode", "run", "--standalone"}},
+		{[]string{"opencode", "run", "--standalone", "x"}, []string{"opencode", "run", "--standalone", "x"}},
+		{[]string{"opencode"}, []string{"opencode"}},
+		{[]string{"opencode", "serve"}, []string{"opencode", "serve"}},
+		{[]string{"opencode", "x", "run"}, []string{"opencode", "x", "run"}},
+	} {
+		in := slices.Clone(c.in)
+		if got := WithRunArgs(in, sa); !slices.Equal(got, c.want) {
+			t.Errorf("WithRunArgs(%q) = %q, want %q", c.in, got, c.want)
+		}
+		if !slices.Equal(in, c.in) {
+			t.Errorf("WithRunArgs changed its argument %q", c.in)
+		}
+	}
+	if got := WithRunArgs([]string{"a", "run"}, nil); !slices.Equal(got, []string{"a", "run"}) {
+		t.Errorf("no args: %q", got)
 	}
 }
 

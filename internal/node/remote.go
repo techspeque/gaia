@@ -89,10 +89,20 @@ func (c *Client) ReportSession(ctx context.Context, r core.SessionReport) error 
 	return c.post(ctx, core.SessionReportsPath, core.ReportSessionRequest{Report: r}, &res)
 }
 
-// post sends in as JSON to path and decodes a 2xx answer into out. A
-// non-2xx answer is the host's *core.Error.
+// ReturnLogin returns the login a session's client held at its end to the
+// host: Client is a node session manager's LoginReturner over the tailnet.
+// The host takes the node from the tailnet identity and accepts the login
+// only for a session of this node.
+func (c *Client) ReturnLogin(ctx context.Context, id core.SessionID, r core.LoginReturnRequest) (core.LoginReturnResponse, error) {
+	var res core.LoginReturnResponse
+	return res, c.post(ctx, core.SessionLoginPath(id), r, &res)
+}
+
+// post sends in as JSON to path, with MarshalWire for a value that carries
+// a secret (wireJSON), and decodes a 2xx answer into out. A non-2xx answer
+// is the host's *core.Error.
 func (c *Client) post(ctx context.Context, path string, in, out any) error {
-	body, err := json.Marshal(in)
+	body, err := wireJSON(in)
 	if err != nil {
 		return err
 	}

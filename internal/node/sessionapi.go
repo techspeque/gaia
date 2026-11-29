@@ -38,6 +38,17 @@ type LocalSessions struct {
 	Registrar core.SecretRegistrar
 }
 
+// registerProfile gives reg a start request's lent secret, and, as it may
+// be an opaque login, every string in it (core.SecretStrings).
+func registerProfile(reg core.SecretRegistrar, p *core.NodeProfile) {
+	if reg == nil || p == nil || p.Secret.Empty() {
+		return
+	}
+	for _, v := range core.SecretsOf(p.Secret.Secret().Reveal()) {
+		reg.Register(v)
+	}
+}
+
 // nodeSession converts a manager's SessionInfo for the host.
 func nodeSession(info SessionInfo) core.NodeSession {
 	return core.NodeSession{
@@ -54,11 +65,12 @@ func nodeSession(info SessionInfo) core.NodeSession {
 // profile's client (refused with reason profile_rejected otherwise, before
 // anything is recorded), in the environment profileEnv builds, with a
 // private, empty configuration directory when the profile names its
-// variable. Its secret reaches the agent only in that environment.
+// variable. Its secret reaches the agent only in that environment, or,
+// for a profile whose login goes in a private directory (StoreDir), only
+// through the client's own import into that directory (StartSpec.Login),
+// with the injection's RunArgs added to a "run" argv.
 func (l *LocalSessions) StartSession(ctx context.Context, r core.NodeStartRequest) (core.NodeSession, error) {
-	if r.Profile != nil && !r.Profile.Secret.Empty() && l.Registrar != nil {
-		l.Registrar.Register(r.Profile.Secret.Secret())
-	}
+	registerProfile(l.Registrar, r.Profile)
 	if err := r.Validate(); err != nil {
 		return core.NodeSession{}, err
 	}
@@ -79,8 +91,14 @@ func (l *LocalSessions) StartSession(ctx context.Context, r core.NodeStartReques
 				Message: "the profile runs " + p.Client + ", not " + r.Argv[0],
 			}).WithReason(core.ExitProfileRejected)
 		}
-		spec.Env, spec.Secrets = profileEnv(env, p, l.Manager.ClientDir(r.ID))
+		spec.Env, spec.Secrets = profileEnv(env, p, l.Manager.ClientDir(r.ID), l.Manager.LoginDir(r.ID))
 		spec.ClientDir = p.ConfigDirVar != ""
+		if p.StoreDir {
+			// Validate checked the surface takes a login in a directory.
+			in, _ := core.LookupInjection(p.Surface, core.KindSubscription)
+			spec.Argv = core.WithRunArgs(r.Argv, in.RunArgs)
+			spec.Login = &LoginSpec{Surface: p.Surface, Secret: p.Secret.Secret()}
+		}
 	}
 	info, err := l.Manager.Start(ctx, spec)
 	if err == nil {
@@ -258,9 +276,7 @@ func SessionHandler(s *LocalSessions, reg core.SecretRegistrar, check PeerCheck,
 			writeError(w, http.StatusBadRequest, core.NewError(core.CodeInvalidArgument, "the request body is not a start request"))
 			return
 		}
-		if req.Profile != nil && !req.Profile.Secret.Empty() && reg != nil {
-			reg.Register(req.Profile.Secret.Secret())
-		}
+		registerProfile(reg, req.Profile)
 		sess, err := s.StartSession(r.Context(), req)
 		if err != nil {
 			writeNodeError(w, err, log)

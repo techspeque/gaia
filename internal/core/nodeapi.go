@@ -73,10 +73,12 @@ type NodeStartRequest struct {
 
 // NodeProfile is what a node needs of a profile to start its session
 // (ADR-0003 rule 2): the surface and its client, the profile's env
-// template, and, for a subscription, the lent secret and the variable it
-// goes in (SecretVar). ConfigDirVar, when set, is pointed at a private,
-// empty directory for the session. Secret is empty for a profile that
-// lends no subscription.
+// template, and, for a subscription, the lent secret and where it goes:
+// the variable SecretVar, or, with StoreDir, the client's own store in a
+// private directory, through the surface's directory-form injection
+// (Injection.DirectoryForm). ConfigDirVar, when set, is pointed at a
+// private, empty directory for the session. Secret is empty for a profile
+// that lends no subscription.
 //
 // Its encoding/json form shows Redacted in the secret's place, and leaves
 // out an empty secret; MarshalWire encodes the value.
@@ -86,6 +88,7 @@ type NodeProfile struct {
 	Env          map[string]string `json:"env,omitempty"`
 	SecretVar    string            `json:"secret_var,omitempty"`
 	ConfigDirVar string            `json:"config_dir_var,omitempty"`
+	StoreDir     bool              `json:"store_dir,omitempty"`
 	Secret       SecretPayload     `json:"secret"`
 }
 
@@ -163,8 +166,10 @@ func (r NodeStartRequest) Validate() error {
 // validate refuses, with reason profile_rejected, a profile of an unknown
 // surface, a client that is not the surface's or not argv0's base name
 // (ADR-0003 rule 1), an invalid env template, a secret without its
-// variable or a variable without a secret, and a secret or configuration
-// directory variable that is not the surface's injection's.
+// variable or directory, a variable or directory without a secret, a
+// secret both in a variable and in a directory, and a secret or
+// configuration directory variable, or a directory, that is not the
+// surface's injection's.
 func (p *NodeProfile) validate(argv0 string) error {
 	refuse := func(msg string, kv ...string) error {
 		d := map[string]string{"surface": string(p.Surface), "argv0": argv0}
@@ -190,8 +195,17 @@ func (p *NodeProfile) validate(argv0 string) error {
 		}
 		return err
 	}
-	if p.Secret.Empty() != (p.SecretVar == "") {
-		return refuse("a profile's secret and its variable go together")
+	if p.SecretVar != "" && p.StoreDir {
+		return refuse("a profile's secret goes in a variable or in a private directory, not both")
+	}
+	if p.Secret.Empty() != (p.SecretVar == "" && !p.StoreDir) {
+		return refuse("a profile's secret and its variable or private directory go together")
+	}
+	if p.StoreDir {
+		in, ok := LookupInjection(p.Surface, KindSubscription)
+		if !ok || !in.DirectoryForm() {
+			return refuse("surface " + string(s.Name) + " takes no login in a private directory")
+		}
 	}
 	if p.SecretVar != "" {
 		in, ok := LookupInjection(p.Surface, KindSubscription)
@@ -228,6 +242,62 @@ type NodeSession struct {
 // node API.
 type NodeSessionResponse struct {
 	Session NodeSession `json:"session"`
+}
+
+// SessionLoginPath is where a node on the tailnet POSTs the login a
+// session's client holds at its end (LoginReturnRequest), for the host to
+// keep (ADR-0003 rule 8). It is served on the host's tailnet only; the
+// in-process node returns directly.
+func SessionLoginPath(id SessionID) string { return SessionPath(id) + "/login" }
+
+// LoginReturnRequest is the body of a POST on SessionLoginPath: what the
+// session's client printed when its login was exported from the session's
+// private directory, kept as it is and never read for meaning. Exported is
+// false when the export failed: there is no login to keep, and the host
+// keeps the one it has. Either way the host then ends the session's loan.
+//
+// Its encoding/json form shows Redacted in the secret's place, and leaves
+// out an empty secret; MarshalWire encodes the value.
+type LoginReturnRequest struct {
+	Exported bool          `json:"exported"`
+	Secret   SecretPayload `json:"secret"`
+}
+
+// MarshalJSON encodes r with Redacted for a secret, and no secret field
+// when it is empty.
+func (r LoginReturnRequest) MarshalJSON() ([]byte, error) {
+	if r.Secret.Empty() {
+		return json.Marshal(struct {
+			Exported bool `json:"exported"`
+		}{r.Exported})
+	}
+	type meta LoginReturnRequest
+	return json.Marshal(meta(r))
+}
+
+// MarshalWire encodes r with its secret value.
+func (r LoginReturnRequest) MarshalWire() ([]byte, error) {
+	if r.Secret.Empty() {
+		return r.MarshalJSON()
+	}
+	type meta LoginReturnRequest
+	return marshalWithSecret(meta(r), r.Secret)
+}
+
+// Validate returns a CodeInvalidArgument error unless r carries a login
+// exactly when it was exported.
+func (r LoginReturnRequest) Validate() error {
+	if r.Exported == r.Secret.Empty() {
+		return NewError(CodeInvalidArgument, "a returned login is exported with its value, or not exported with none")
+	}
+	return nil
+}
+
+// LoginReturnResponse is the body of an accepted return. Rotated reports
+// whether the returned login differed from the one the host held, and was
+// stored in its place.
+type LoginReturnResponse struct {
+	Rotated bool `json:"rotated"`
 }
 
 // Error detail keys of the session API.

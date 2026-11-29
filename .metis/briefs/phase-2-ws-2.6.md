@@ -192,8 +192,60 @@ Design decisions:
 
 ## Out-of-scope touches
 
-None.
+- `cmd/gaia/sessions.go`: `openSessions` takes the node's name and passes
+  it, with the redactor it already takes, into `node.ManagerConfig`
+  (`Name`, `Registrar`). Needed for `Manager.LoginDir`'s
+  `$XDG_RUNTIME_DIR/gaia/<node>/…` and for registering an exported
+  login's strings; its two callers (`daemon.go`, `node.go`) are owned.
 
 ## Report
 
-Filled at implementation.
+Confirmation: recorded in `docs/agents.md` by the Human (commit 7716cae);
+every assumption the slice builds on held. It showed `--standalone` is
+needed on every command, so `ImportArgv`/`ExportArgv` carry it too, and
+that all four XDG base directories must be private.
+
+Decisions within the brief, for the Reviewer:
+
+- **The loan is held by ordering, not by the host deferring its release.**
+  `store.SetSessionExit` (read-only) ends a loan in the same write as the
+  session's end, and the 2.4 tests in `internal/host/profiles_test.go`
+  (not owned) end refreshing loans by a terminal report. So the node holds
+  a session's terminal report (`flush`), and `Manager.Stop` its answer,
+  until the host has acknowledged the login return; the host's return
+  handler rotates, then ends the loan (`EndLoan`). Net effect as the brief
+  asks: the terminal-state release follows the return.
+- **"A credential the session was not lent"**: the return names no
+  credential; the host takes it from the session's own loan and refuses
+  unless that live loan is a subscription whose client refreshes it and
+  the session runs that client (`permission_denied`, nothing changed). A
+  final refusal is dropped by the node (logged), the directory removed.
+- **No API version bump.** A v2 node refuses a `store_dir` profile
+  (`profile_rejected`: a secret without its variable), failing closed;
+  bumping to v3 would stop v1 nodes registering.
+- **`core.SecretStrings`** takes the whole value and every string value
+  of at least 8 bytes, not object keys or short words (`oauth`, `openai`),
+  which would otherwise be cut out of every log line and scrollback.
+- **Export environment**: the node's own environment without
+  `SessionRemovedEnvVars`, plus the XDG variables; the profile env is not
+  kept on disk for a later daemon.
+- **`RunArgs`** go after a `run` subcommand only, as the brief says. An
+  interactive `opencode` (no `run`) is not given `--standalone`; the
+  confirmation says every command needs it. Open item for the Human.
+- **XDG base-directory variables** join `SessionRemovedEnvVars`, so a
+  Claude Code profile session no longer inherits them either.
+- A `lost` session's directory stays until the session is found ended
+  (it may still run); its loan is still ended by `gaia stop` (2.4).
+
+Files: `internal/core/{injection,nodeapi,secretstrings}.go` and tests;
+`internal/host/{loginreturn,profiles,session}.go`, `loginreturn_test.go`;
+`internal/node/{inject,logindir,session,sessionapi,remote}.go`,
+`{inject,logindir,session,opencode_confirm}_test.go`;
+`cmd/gaia/{daemon,node}.go`, `opencode_test.go`; `cmd/gaia/sessions.go`
+(out of scope, above); `testdata/fakeagent/main.go`; `docs/agents.md`.
+`internal/core/api.go`, `internal/host/{host.go,inject_test.go}` and
+`internal/node/sessionapi_test.go` needed no change.
+
+`internal/node/opencode_confirm_test.go` was not run by this session
+(not permitted to run `opencode`); it runs under `metis verify` where
+`opencode` is on `PATH`.

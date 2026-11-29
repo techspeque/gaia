@@ -35,11 +35,33 @@
 // Run under the base name "claude", "-p TEXT" is the steps "login" and
 // "env:CLAUDE_CODE_OAUTH_TOKEN", as a headless Claude Code would
 // authenticate; TEXT is ignored.
+//
+// Run under the base name "opencode" it keeps a login as opencode would,
+// in the file $XDG_DATA_HOME/opencode/auth.json, or
+// $HOME/.local/share/opencode/auth.json without XDG_DATA_HOME (the file
+// stands in for opencode's database; docs/agents.md):
+//
+//	auth import    read the login from stdin and store it (file 0600, its
+//	               directory 0700); fails with an empty stdin, or with
+//	               GAIA_FAKE_IMPORT_FAIL=1
+//	auth export    print the stored login exactly; fails without one, or
+//	               with GAIA_FAKE_EXPORT_FAIL=1
+//	run TEXT STEPS write "login=dir:PATH" for the stored login, or
+//	               "login=none", and "login-sha=HEX" (the first 12 hex digits
+//	               of its SHA-256, "none" without one); with GAIA_FAKE_REWRITE=1
+//	               store the login with "-r" appended, as a client refreshing
+//	               it would; then run STEPS. TEXT is ignored.
+//
+// Arguments starting with "--" after "auth import", "auth export" and
+// "run" are ignored. Any other argv runs its steps as usual.
 package main
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -57,8 +79,11 @@ func main() {
 	var winch chan os.Signal
 	in := bufio.NewReader(os.Stdin)
 	args := os.Args[1:]
-	if filepath.Base(os.Args[0]) == "claude" {
+	switch filepath.Base(os.Args[0]) {
+	case "claude":
 		args = claudeArgs(args)
+	case "opencode":
+		args = opencodeArgs(args)
 	}
 	for i, step := range args {
 		name, arg, _ := strings.Cut(step, ":")
@@ -120,6 +145,12 @@ func main() {
 			}
 		case "login":
 			out("login=" + login() + "\n")
+		case "oc-import":
+			ocImport(in)
+		case "oc-export":
+			ocExport()
+		case "oc-login":
+			ocLogin()
 		case "stat":
 			arg = os.ExpandEnv(arg)
 			fi, err := os.Stat(arg)
@@ -180,6 +211,88 @@ func claudeArgs(args []string) []string {
 		outArgs = append(outArgs, args[i])
 	}
 	return outArgs
+}
+
+// opencodeArgs maps an opencode command line to steps.
+func opencodeArgs(args []string) []string {
+	rest := func(from int) []string {
+		var out []string
+		for _, a := range args[from:] {
+			if !strings.HasPrefix(a, "--") {
+				out = append(out, a)
+			}
+		}
+		return out
+	}
+	switch {
+	case len(args) >= 2 && args[0] == "auth" && args[1] == "import":
+		return []string{"oc-import"}
+	case len(args) >= 2 && args[0] == "auth" && args[1] == "export":
+		return []string{"oc-export"}
+	case len(args) >= 1 && args[0] == "run":
+		steps := rest(1)
+		if len(steps) > 0 {
+			steps = steps[1:] // TEXT
+		}
+		return append([]string{"oc-login"}, steps...)
+	}
+	return args
+}
+
+// ocLoginPath is where the fake opencode keeps its login.
+func ocLoginPath() string {
+	data := os.Getenv("XDG_DATA_HOME")
+	if data == "" {
+		data = filepath.Join(os.Getenv("HOME"), ".local", "share")
+	}
+	return filepath.Join(data, "opencode", "auth.json")
+}
+
+func ocImport(in *bufio.Reader) {
+	if os.Getenv("GAIA_FAKE_IMPORT_FAIL") == "1" {
+		fail("auth import: refused on cue")
+	}
+	b, err := io.ReadAll(in)
+	if err != nil || len(b) == 0 {
+		fail("auth import: no credentials on stdin")
+	}
+	writeLogin(b)
+	out("Imported 1 credential\n")
+}
+
+func writeLogin(b []byte) {
+	p := ocLoginPath()
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		fail("storing the login: %v", err)
+	}
+	if err := os.WriteFile(p, b, 0o600); err != nil {
+		fail("storing the login: %v", err)
+	}
+}
+
+func ocExport() {
+	if os.Getenv("GAIA_FAKE_EXPORT_FAIL") == "1" {
+		fail("auth export: refused on cue")
+	}
+	b, err := os.ReadFile(ocLoginPath())
+	if err != nil {
+		fail("auth export: no stored credentials")
+	}
+	out(string(b))
+}
+
+func ocLogin() {
+	p := ocLoginPath()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		out("login=none\nlogin-sha=none\n")
+		return
+	}
+	sum := sha256.Sum256(b)
+	out("login=dir:" + p + "\nlogin-sha=" + hex.EncodeToString(sum[:])[:12] + "\n")
+	if os.Getenv("GAIA_FAKE_REWRITE") == "1" {
+		writeLogin(append(b, "-r"...))
+	}
 }
 
 // login is the login Claude Code would use (docs/agents.md): the token

@@ -314,7 +314,8 @@ func (s *Server) resolveProfile(ctx context.Context, req core.StartSessionReques
 // credential lent from ps's pool, to run argv0. A subscription's secret
 // is read from the store (the backend registers it with the redactor
 // before returning it) and goes with the variable of the surface's
-// injection and its configuration-directory variable; an API-key
+// injection and its configuration-directory variable, or, for a
+// directory-form injection, with StoreDir set; an API-key
 // credential, or a subscription of a surface with no injection, sends no
 // secret. argv0 is checked against the credential's
 // client again just before the secret is read (ADR-0003 rule 1). Every
@@ -342,8 +343,7 @@ func (s *Server) nodeProfile(ctx context.Context, ps profileStart, lent core.Cre
 	}
 	in, ok := core.LookupInjection(surface.Name, core.KindSubscription)
 	if !ok {
-		// No injection for this surface yet (opencode's is its own
-		// workstream): the secret is not sent, as before injection.
+		// No injection for this surface: the secret is not sent.
 		return out, nil
 	}
 	s.credMu.Lock()
@@ -367,10 +367,10 @@ func (s *Server) nodeProfile(ctx context.Context, ps profileStart, lent core.Cre
 		}
 		return nil, rejected(core.CodeUnavailable, name, msg, "credential", c.Name)
 	}
-	if s.opts.Registrar != nil {
-		s.opts.Registrar.Register(secret) // the backend did; this host's logs need it whatever the backend
-	}
-	out.SecretVar, out.ConfigDirVar = in.SecretVar, in.ConfigDirVar
+	// The backend registered the value; this host's logs need it whatever
+	// the backend, and an opaque login's strings too (core.SecretStrings).
+	s.registerLogin(secret.Reveal())
+	out.SecretVar, out.ConfigDirVar, out.StoreDir = in.SecretVar, in.ConfigDirVar, in.DirectoryForm()
 	out.Secret = core.NewSecretPayload(secret)
 	return out, nil
 }

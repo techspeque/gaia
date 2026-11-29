@@ -182,3 +182,60 @@ What it does not confirm:
   matters to the forwarder (workstream 2.8), which confirms its own
   assumptions.
 - **Linux.** The check ran on macOS only.
+
+The same check is kept as a test: `internal/node/opencode_confirm_test.go`
+runs the installed `opencode` through Gaia's own directory form (the
+`opencode` row of `core.Injections`): a throwaway `HOME` with a planted
+API-key login, the four `XDG_*` variables pointed into a fresh 0700
+directory, every command with `--standalone`. It fails unless the private
+directory sees no login before the import, takes the lent one on standard
+input, exports it back without the planted one, and `opencode run` sends
+only the lent key to a local upstream (the planted one, with `HOME` alone,
+as the control); unless nothing is written under `HOME` by those runs;
+and unless the database files are 0600 and no file holds the key as plain
+text. It is skipped, saying why, when `opencode` is not on `PATH`. It
+cannot observe a ChatGPT login being refreshed: a fake login has nothing
+to refresh, so that waits for a real subscription at the gate.
+
+### What Gaia does with it
+
+A session started with a profile whose pool lends an opencode
+subscription (`gaia run --profile P -- opencode …`):
+
+- **Before the session** the node makes a private directory for it, mode
+  0700: on Linux under `$XDG_RUNTIME_DIR/gaia/<node>/sessions/<id>` when
+  that is a directory (memory-backed), anywhere else
+  `<session dir>/login`. In it are `data`, `config`, `state` and `cache`,
+  each 0700, which `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and
+  `XDG_CACHE_HOME` point at. The node runs `opencode auth import
+  --standalone` there, in the session's environment, with the lent login
+  on standard input; a failed import fails the start (exit 92) and removes
+  the directory.
+- **The session** runs with the node user's environment without any
+  credential, base-URL or `XDG_*` base-directory variable, then the
+  profile's env template, then the four `XDG_*` variables. No variable
+  holds the login. `--standalone` is added after a `run` subcommand.
+- **After the session**, also when a later daemon finds it ended, the node
+  runs `opencode auth export --standalone` in the directory and returns
+  what it printed to the host (`POST /api/v1/sessions/{id}/login`, tailnet
+  only; in-process in local-only mode). The host accepts it only from the
+  session's own node and only while the session holds a live loan of a
+  login its client refreshes; it stores the login when it differs (the
+  store keeps the previous one), records a `rotate` event naming the node,
+  and only then ends the loan. The node then removes the directory. A
+  failed export returns no login: the host keeps the one it lent and ends
+  the loan. A return the host cannot take is retried with backoff and the
+  directory kept.
+- **The order is what holds the loan.** The host ends a loan in the same
+  write as it records a session's end, so the node reports the end, and
+  answers a stop, only after the host has acknowledged the login. Until
+  then the login stays lent and the next session waits for it.
+
+The host stores what the export printed as it is, never reading it for
+meaning. To redact it, host and node register the whole value and every
+string value inside it of at least 8 bytes (`core.SecretStrings`); keys
+and shorter words such as `oauth` are left, so they are not cut out of
+every log line. The login is in the client's own files in the private
+directory for the session's lifetime (OVERVIEW §3.3), never in an argument
+list, a log line, the stored scrollback, an API response or a file Gaia
+writes.

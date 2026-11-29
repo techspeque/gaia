@@ -182,9 +182,116 @@ func TestNodeAPIPaths(t *testing.T) {
 		NodeSessionStopPath(id): "/api/v1/node/sessions/" + id.String() + "/stop",
 		NodeSessionLogsPath(id): "/api/v1/node/sessions/" + id.String() + "/logs",
 		SessionReportsPath:      "/api/v1/session-reports",
+		SessionLoginPath(id):    "/api/v1/sessions/" + id.String() + "/login",
 	} {
 		if got != want {
 			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}
+
+const testLogin = `[{"id":"cred-1","value":{"type":"oauth","access":"at-login-test-0123456789"}}]`
+
+func opencodeRequest() NodeStartRequest {
+	return NodeStartRequest{
+		ID: NewSessionID([16]byte{8}), Mode: SessionHeadless, Argv: []string{"/usr/bin/opencode", "run", "hi"},
+		Profile: &NodeProfile{
+			Surface: SurfaceOpencode, Client: "opencode", StoreDir: true,
+			Secret: NewSecretPayload(NewSecret(testLogin)),
+		},
+	}
+}
+
+// A directory-form start round-trips its login on the wire only, and
+// validates; every mix of a variable and a directory is refused.
+func TestNodeStartRequestStoreDir(t *testing.T) {
+	r := opencodeRequest()
+	if err := r.Validate(); err != nil {
+		t.Fatalf("valid opencode request: %v", err)
+	}
+	b, _ := json.Marshal(r)
+	if strings.Contains(string(b), "at-login-test") || !strings.Contains(string(b), `"store_dir":true`) {
+		t.Errorf("JSON: %s", b)
+	}
+	w, err := r.MarshalWire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back NodeStartRequest
+	if err := json.Unmarshal(w, &back); err != nil || back.Validate() != nil ||
+		!back.Profile.StoreDir || back.Profile.Secret.Secret().Reveal() != testLogin {
+		t.Fatalf("round trip: %v %+v", err, back.Profile)
+	}
+	for name, mut := range map[string]func(r *NodeStartRequest){
+		"directory without secret": func(r *NodeStartRequest) { r.Profile.Secret = SecretPayload{} },
+		"secret without directory": func(r *NodeStartRequest) { r.Profile.StoreDir = false },
+		"variable and directory":   func(r *NodeStartRequest) { r.Profile.SecretVar = "OPENAI_API_KEY" },
+		"claude in a directory": func(r *NodeStartRequest) {
+			*r = profileRequest()
+			r.Profile.SecretVar, r.Profile.StoreDir = "", true
+		},
+	} {
+		r := opencodeRequest()
+		mut(&r)
+		err := r.Validate()
+		var ce *Error
+		if !errors.As(err, &ce) || ce.Code != CodeInvalidArgument || ce.Details[DetailReason] != "profile_rejected" {
+			t.Errorf("%s: %v, want invalid_argument with reason profile_rejected", name, err)
+		}
+	}
+}
+
+// A login-return request prints and JSON-encodes Redacted, and only its
+// wire form, which round-trips, holds the login.
+func TestLoginReturnRequest(t *testing.T) {
+	r := LoginReturnRequest{Exported: true, Secret: NewSecretPayload(NewSecret(testLogin))}
+	for _, s := range []string{fmt.Sprintf("%v", r), fmt.Sprintf("%+v", r), fmt.Sprintf("%#v", r)} {
+		if strings.Contains(s, "at-login-test") {
+			t.Errorf("formatted: %s", s)
+		}
+	}
+	b, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "at-login-test") || !strings.Contains(string(b), `"secret":"`+Redacted+`"`) {
+		t.Errorf("JSON: %s", b)
+	}
+	var bad LoginReturnRequest
+	if err := json.Unmarshal(b, &bad); err == nil {
+		t.Error("the redacted form decoded as a login")
+	}
+	w, err := r.MarshalWire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back LoginReturnRequest
+	dec := json.NewDecoder(bytes.NewReader(w))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&back); err != nil || back.Validate() != nil || !back.Exported || back.Secret.Secret().Reveal() != testLogin {
+		t.Fatalf("round trip: %v %+v", err, back)
+	}
+
+	none := LoginReturnRequest{}
+	for name, enc := range map[string]func() ([]byte, error){
+		"json": func() ([]byte, error) { return json.Marshal(none) },
+		"wire": none.MarshalWire,
+	} {
+		b, err := enc()
+		if err != nil || string(b) != `{"exported":false}` {
+			t.Errorf("%s: %s %v", name, b, err)
+		}
+		var back LoginReturnRequest
+		if err := json.Unmarshal(b, &back); err != nil || back.Validate() != nil || back.Exported {
+			t.Errorf("%s: %v %+v", name, err, back)
+		}
+	}
+	for name, r := range map[string]LoginReturnRequest{
+		"exported, no login":  {Exported: true},
+		"login, not exported": {Secret: NewSecretPayload(NewSecret("x"))},
+	} {
+		if err := r.Validate(); !isInvalid(err) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

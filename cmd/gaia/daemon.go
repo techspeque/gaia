@@ -190,7 +190,7 @@ func runHost(args []string, stderr io.Writer, goos string) int {
 		Name: name, Credentials: vault, KeyFile: keyFile, Registrar: redactor, LendWait: *lendWait})
 	openCredentials(ctx, srv, keyFile, log)
 	if *withNode {
-		mgr, local, err := openSessions(ctx, state, srv, redactor, log)
+		mgr, local, err := openSessions(ctx, state, name, srv, redactor, log)
 		if err != nil {
 			log.Error("cannot start the local node's sessions", "err", err)
 			return 1

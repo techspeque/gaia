@@ -51,8 +51,8 @@ const stopTimeout = 30 * time.Second
 // asked for, which outlives the caller's cancellation.
 const recordTimeout = 10 * time.Second
 
-// sessionRoutes adds the session API to mux. Reports from nodes on the
-// tailnet are on the tailnet mux only.
+// sessionRoutes adds the session API to mux. Reports and login returns
+// from nodes on the tailnet are on the tailnet mux only.
 func (s *Server) sessionRoutes(mux *patternMux, socket bool) {
 	mux.HandleFunc(core.SessionsPath, s.methods(map[string]handler{
 		http.MethodGet:  s.listSessionsHTTP,
@@ -64,6 +64,7 @@ func (s *Server) sessionRoutes(mux *patternMux, socket bool) {
 	mux.HandleFunc(core.SessionsPath+"/{id}/tty", s.ttyHTTP)
 	if !socket {
 		mux.HandleFunc(core.SessionReportsPath, s.methods(map[string]handler{http.MethodPost: s.reportHTTP}))
+		mux.HandleFunc(core.SessionsPath+"/{id}/login", s.methods(map[string]handler{http.MethodPost: s.loginReturnHTTP}))
 	}
 }
 

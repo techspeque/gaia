@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -28,7 +29,10 @@ import (
 // running a Manager, chosen by GAIA_TEST_ROLE.
 const roleEnv = "GAIA_TEST_ROLE"
 
-var fakeAgent string // path of the built testdata/fakeagent
+var (
+	fakeAgent    string // path of the built testdata/fakeagent
+	fakeOpencode string // the fake agent under the base name opencode
+)
 
 func TestMain(m *testing.M) {
 	switch os.Getenv(roleEnv) {
@@ -47,6 +51,15 @@ func TestMain(m *testing.M) {
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "building the fake agent: %v\n%s", err, out)
+		os.Exit(1)
+	}
+	fakeOpencode = filepath.Join(dir, "oc", "opencode")
+	if err := os.Mkdir(filepath.Dir(fakeOpencode), 0o755); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if err := os.Link(fakeAgent, fakeOpencode); err != nil {
+		fmt.Fprintln(os.Stderr, "linking the fake opencode:", err)
 		os.Exit(1)
 	}
 	startWait = testStartWait
@@ -250,6 +263,9 @@ type daemonRequest struct {
 	ID    core.SessionID `json:"id,omitzero"`
 	Steps []string       `json:"steps,omitempty"`
 	Work  string         `json:"work,omitempty"`
+	// Login, when set, starts `opencode run hi STEPS` lent this login in a
+	// private directory, rewriting it as it runs.
+	Login string `json:"login,omitempty"`
 }
 
 type daemonResponse struct {
@@ -276,12 +292,36 @@ func (h fileHost) ReportSession(_ context.Context, r core.SessionReport) error {
 	return err
 }
 
+// fileLogin is a login return as fileHost records it.
+type fileLogin struct {
+	ID       core.SessionID `json:"id"`
+	Exported bool           `json:"exported"`
+	Login    string         `json:"login"`
+}
+
+// ReturnLogin appends the return to the host file with ".logins" added,
+// as a JSON line; down as ReportSession.
+func (h fileHost) ReturnLogin(_ context.Context, id core.SessionID, r core.LoginReturnRequest) (core.LoginReturnResponse, error) {
+	if _, err := os.Stat(h.down); err == nil {
+		return core.LoginReturnResponse{}, core.NewError(core.CodeUnavailable, "host down")
+	}
+	f, err := os.OpenFile(h.path+".logins", os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return core.LoginReturnResponse{}, err
+	}
+	defer f.Close()
+	b, _ := json.Marshal(fileLogin{ID: id, Exported: r.Exported, Login: r.Secret.Secret().Reveal()})
+	_, err = f.Write(append(b, '\n'))
+	return core.LoginReturnResponse{}, err
+}
+
 // runTestDaemon opens a Manager on $GAIA_TEST_ROOT, reporting to
 // $GAIA_TEST_HOST, and serves requests from stdin until stdin closes. With
 // $GAIA_TEST_DIE_AT it kills itself with SIGKILL at that step.
 func runTestDaemon() int {
 	startWait = testStartWait
 	fakeAgent = os.Getenv("GAIA_TEST_AGENT")
+	fakeOpencode = os.Getenv("GAIA_TEST_OPENCODE")
 	if step := os.Getenv("GAIA_TEST_DIE_AT"); step != "" {
 		testHook = func(s string) {
 			if s == step {
@@ -311,10 +351,14 @@ func runTestDaemon() int {
 		var info SessionInfo
 		switch req.Op {
 		case "start":
-			info, err = m.Start(ctx, StartSpec{
+			spec := StartSpec{
 				ID: req.ID, Mode: core.SessionHeadless, Argv: append([]string{fakeAgent}, req.Steps...),
 				WorkDir: req.Work, Env: []string{"PATH=" + os.Getenv("PATH")},
-			})
+			}
+			if req.Login != "" {
+				spec = loginSpec(m, req.ID, req.Work, req.Login, true, req.Steps...)
+			}
+			info, err = m.Start(ctx, spec)
 			res.Info = &info
 		case "stop":
 			info, err = m.Stop(ctx, req.ID)
@@ -415,7 +459,8 @@ func startDaemon(t *testing.T, e daemonEnv, dieAt string) *testDaemon {
 	t.Helper()
 	cmd := exec.Command(os.Args[0])
 	cmd.Env = append(os.Environ(), roleEnv+"=daemon", "GAIA_TEST_ROOT="+e.root,
-		"GAIA_TEST_HOST="+e.host, "GAIA_TEST_DOWN="+e.down, "GAIA_TEST_DIE_AT="+dieAt, "GAIA_TEST_AGENT="+fakeAgent)
+		"GAIA_TEST_HOST="+e.host, "GAIA_TEST_DOWN="+e.down, "GAIA_TEST_DIE_AT="+dieAt, "GAIA_TEST_AGENT="+fakeAgent,
+		"GAIA_TEST_OPENCODE="+fakeOpencode)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -1173,4 +1218,333 @@ func TestClientDirRemovedByNewManager(t *testing.T) {
 	if _, err := os.Stat(m3.ClientDir(spec.ID)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a leftover client directory of an ended session: %v", err)
 	}
+}
+
+// ----- private login directories -----
+
+// loginHost is an in-process Reporter and LoginReturner that records the
+// order of reports and returns. While returnDown it refuses returns as
+// unreachable; refuse, when set, is its answer to every return.
+type loginHost struct {
+	mu         sync.Mutex
+	events     []string // "login", "report:STATE"
+	reports    []core.SessionReport
+	logins     []core.LoginReturnRequest
+	returnDown bool
+	refuse     error
+}
+
+func (h *loginHost) ReportSession(_ context.Context, r core.SessionReport) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.reports = append(h.reports, r)
+	h.events = append(h.events, "report:"+string(r.State))
+	return nil
+}
+
+func (h *loginHost) ReturnLogin(_ context.Context, _ core.SessionID, r core.LoginReturnRequest) (core.LoginReturnResponse, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.returnDown {
+		return core.LoginReturnResponse{}, core.NewError(core.CodeUnavailable, "host down")
+	}
+	if h.refuse != nil {
+		return core.LoginReturnResponse{}, h.refuse
+	}
+	h.logins = append(h.logins, r)
+	h.events = append(h.events, "login")
+	return core.LoginReturnResponse{}, nil
+}
+
+func (h *loginHost) setReturnDown(down bool) {
+	h.mu.Lock()
+	h.returnDown = down
+	h.mu.Unlock()
+}
+
+func (h *loginHost) loginsOf() []core.LoginReturnRequest {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]core.LoginReturnRequest(nil), h.logins...)
+}
+
+func (h *loginHost) eventsOf() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.events...)
+}
+
+func (h *loginHost) terminalReported(id core.SessionID) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, r := range h.reports {
+		if r.SessionID == id && r.State.Terminal() {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *loginHost) waitLogins(t *testing.T, n int) []core.LoginReturnRequest {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if l := h.loginsOf(); len(l) >= n {
+			return l
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d logins returned, want %d", len(h.loginsOf()), n)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func (h *loginHost) waitReports(t *testing.T, id core.SessionID, state core.SessionState) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		h.mu.Lock()
+		found := false
+		for _, r := range h.reports {
+			found = found || (r.SessionID == id && r.State == state)
+		}
+		h.mu.Unlock()
+		if found {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no %s report of %s: %v", state, id, h.eventsOf())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// loginSpec is `opencode run hi STEPS` with id, lent login in its private
+// directory; with rewrite the client stores the login with "-r" appended
+// as it runs. work is its directory and home.
+func loginSpec(m *Manager, id core.SessionID, work, login string, rewrite bool, steps ...string) StartSpec {
+	in, _ := core.LookupInjection(core.SurfaceOpencode, core.KindSubscription)
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + work}
+	if rewrite {
+		env = append(env, "GAIA_FAKE_REWRITE=1")
+	}
+	return StartSpec{
+		ID: id, Mode: core.SessionHeadless, WorkDir: work,
+		Argv:    append([]string{fakeOpencode, "run", "hi"}, steps...),
+		Env:     loginEnv(env, in, m.LoginDir(id)),
+		Secrets: core.SecretStrings(login),
+		Login:   &LoginSpec{Surface: core.SurfaceOpencode, Secret: core.NewSecret(login)},
+	}
+}
+
+func gone(p string) bool { _, err := os.Lstat(p); return errors.Is(err, fs.ErrNotExist) }
+
+// At the end the client's rewritten login is exported and returned; while
+// the host cannot take it the directory stays, the end is not reported and
+// a stop waits; once the host has it the directory is removed and the end
+// reported, after the login.
+func TestLoginReturnedAtEnd(t *testing.T) {
+	h := &loginHost{returnDown: true}
+	m := openManager(t, baseConfig(newRoot(t), h))
+	go m.Run(ctxT(t))
+	spec := loginSpec(m, newID(t), t.TempDir(), ocLogin, true, "sleep:200ms")
+	dir := m.LoginDir(spec.ID)
+	if _, err := m.Start(ctxT(t), spec); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, m, spec.ID, core.SessionExited)
+	time.Sleep(300 * time.Millisecond)
+	if gone(dir) || h.terminalReported(spec.ID) || len(h.loginsOf()) != 0 {
+		t.Fatalf("before the host took the login: directory gone %v, events %v", gone(dir), h.eventsOf())
+	}
+	ctx, cancel := context.WithTimeout(ctxT(t), 300*time.Millisecond)
+	t0 := time.Now()
+	info, err := m.Stop(ctx, spec.ID)
+	cancel()
+	if err != nil || info.State != core.SessionExited || time.Since(t0) < 250*time.Millisecond {
+		t.Errorf("stop of an ended session with its login out: %+v %v after %s", info, err, time.Since(t0))
+	}
+
+	h.setReturnDown(false)
+	logins := h.waitLogins(t, 1)
+	if !logins[0].Exported || logins[0].Secret.Secret().Reveal() != ocLogin+"-r" {
+		t.Errorf("returned %+v, want the rewritten login", logins[0])
+	}
+	h.waitReports(t, spec.ID, core.SessionExited)
+	if !gone(dir) {
+		t.Error("the directory is there after the return")
+	}
+	ev := h.eventsOf()
+	if i, j := slices.Index(ev, "login"), slices.Index(ev, "report:exited"); i < 0 || j < i {
+		t.Errorf("events %v: want the login before the end", ev)
+	}
+	if info, err := m.Stop(ctxT(t), spec.ID); err != nil || info.State != core.SessionExited {
+		t.Errorf("stop after the return: %+v %v", info, err)
+	}
+}
+
+// A failed export returns no login and a refused return is dropped; in
+// both cases the directory goes and the end is reported.
+func TestLoginExportFailedOrRefused(t *testing.T) {
+	for name, c := range map[string]struct {
+		env    string
+		refuse error
+	}{
+		"export failed": {env: "GAIA_FAKE_EXPORT_FAIL=1"},
+		"refused":       {refuse: core.NewError(core.CodeForbidden, "permission denied")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := &loginHost{refuse: c.refuse}
+			cfg := baseConfig(newRoot(t), h)
+			if c.env != "" {
+				// The export runs in the node's environment.
+				cfg.ClientEnv = func() []string { return append(os.Environ(), c.env) }
+			}
+			m := openManager(t, cfg)
+			go m.Run(ctxT(t))
+			spec := loginSpec(m, newID(t), t.TempDir(), ocLogin, false)
+			if _, err := m.Start(ctxT(t), spec); err != nil {
+				t.Fatal(err)
+			}
+			h.waitReports(t, spec.ID, core.SessionExited)
+			if !gone(m.LoginDir(spec.ID)) {
+				t.Error("the directory is there after the end was reported")
+			}
+			l := h.loginsOf()
+			switch {
+			case c.refuse != nil && len(l) != 0:
+				t.Errorf("refused, yet recorded %d", len(l))
+			case c.refuse == nil && (len(l) != 1 || l[0].Exported || !l[0].Secret.Empty()):
+				t.Errorf("failed export returned %+v", l)
+			}
+		})
+	}
+}
+
+// A session that ends while no manager runs has its login returned by the
+// next one; a returned session's directory left behind is removed by the
+// one after.
+func TestLoginResumedByNewManager(t *testing.T) {
+	root := newRoot(t)
+	m1, err := OpenManager(ctxT(t), baseConfig(root, nil)) // no host
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := loginSpec(m1, newID(t), t.TempDir(), ocLogin, true, "sleep:300ms")
+	dir := m1.LoginDir(spec.ID)
+	if _, err := m1.Start(ctxT(t), spec); err != nil {
+		m1.Close()
+		t.Fatal(err)
+	}
+	m1.Close()
+	waitFor(t, "the supervisor to record the end", func() bool {
+		st, err := supervise.ReadState(m1.SessionDir(spec.ID))
+		return err == nil && st.Ended()
+	})
+	if gone(dir) {
+		t.Fatal("the directory went with no manager running")
+	}
+	h := &loginHost{}
+	cfg := baseConfig(root, h)
+	m2, err := OpenManager(ctxT(t), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go m2.Run(ctxT(t))
+	if l := h.waitLogins(t, 1); l[0].Secret.Secret().Reveal() != ocLogin+"-r" {
+		t.Error("the new manager returned another login")
+	}
+	h.waitReports(t, spec.ID, core.SessionExited)
+	if !gone(dir) {
+		t.Error("the directory is there after the return")
+	}
+	m2.Close()
+
+	// Returned, directory left behind: the next manager removes it.
+	if err := os.MkdirAll(filepath.Join(dir, "data", "opencode"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "data", "opencode", "auth.json"), []byte(ocLogin), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	openManager(t, cfg)
+	if !gone(dir) {
+		t.Error("a returned session's leftover directory is there")
+	}
+	if len(h.loginsOf()) != 1 {
+		t.Error("a returned login was returned again")
+	}
+	noTokenUnder(t, root, ocToken)
+}
+
+// TestLoginRestartAtEveryStep: the daemon is killed after the import,
+// while the session runs, as it ends, before and after the export and
+// after the host acknowledged; a new daemon ends with the directory
+// removed, the end reported and the host holding the latest login (none
+// returned when the session never ran).
+func TestLoginRestartAtEveryStep(t *testing.T) {
+	for _, c := range []struct {
+		step  string
+		state core.SessionState
+	}{
+		{"imported", core.SessionFailed},
+		{"ready", core.SessionExited},
+		{"ended", core.SessionExited},
+		{"exporting", core.SessionExited},
+		{"exported", core.SessionExited},
+		{"return-acknowledged", core.SessionExited},
+	} {
+		t.Run(c.step, func(t *testing.T) {
+			e := newDaemonEnv(t)
+			d1 := startDaemon(t, e, c.step)
+			id := newID(t)
+			_, _ = d1.call(daemonRequest{Op: "start", ID: id, Work: t.TempDir(), Login: ocLogin, Steps: []string{"sleep:500ms"}})
+			d1.waitDead()
+			rec, err := readRecord(filepath.Join(e.root, id.String()))
+			if err != nil || rec.Login == nil || rec.Login.Dir == "" {
+				t.Fatalf("record %+v %v", rec, err)
+			}
+			d2 := startDaemon(t, e, "")
+			info := waitInfo(t, func() (SessionInfo, error) { return d2.get(id) },
+				func(i SessionInfo) bool { return i.State.Terminal() }, "the end")
+			if info.State != c.state {
+				t.Fatalf("ended %+v, want %s", info, c.state)
+			}
+			e.waitReports(t, id, lastIs(c.state))
+			waitFor(t, "the directory to go", func() bool { return gone(rec.Login.Dir) })
+			logins := e.logins(t, id)
+			if c.state == core.SessionFailed {
+				if len(logins) != 0 {
+					t.Errorf("a session that never ran returned %+v", logins)
+				}
+				return
+			}
+			if len(logins) == 0 || !logins[len(logins)-1].Exported || logins[len(logins)-1].Login != ocLogin+"-r" {
+				t.Errorf("logins %+v, want the rewritten one last", logins)
+			}
+			if c.step == "return-acknowledged" && len(logins) < 2 {
+				t.Errorf("logins %+v: want the acknowledged return sent again", logins)
+			}
+		})
+	}
+}
+
+func (e daemonEnv) logins(t *testing.T, id core.SessionID) []fileLogin {
+	t.Helper()
+	b, err := os.ReadFile(e.host + ".logins")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []fileLogin
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var l fileLogin
+		if line == "" || json.Unmarshal([]byte(line), &l) != nil || l.ID != id {
+			continue
+		}
+		out = append(out, l)
+	}
+	return out
 }

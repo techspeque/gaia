@@ -34,8 +34,11 @@ const (
 // configuration-directory variable, and its lent secret, which is
 // registered with reg, the daemon's log redactor (in local-only mode the
 // host's). A session with a repository runs in the node's checkout of it,
-// under the state directory, any other in the user's home directory.
-func openSessions(ctx context.Context, state string, reporter node.Reporter, reg core.SecretRegistrar, log *slog.Logger) (*node.Manager, *node.LocalSessions, error) {
+// under the state directory, any other in the user's home directory. name
+// is the node's: it names the node's private login directories under the
+// user runtime directory. A login a session returns at its end goes to
+// reporter, which is also the node's node.LoginReturner.
+func openSessions(ctx context.Context, state, name string, reporter node.Reporter, reg core.SecretRegistrar, log *slog.Logger) (*node.Manager, *node.LocalSessions, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, nil, fmt.Errorf("locating this binary for the session supervisor: %w", err)
@@ -59,6 +62,8 @@ func openSessions(ctx context.Context, state string, reporter node.Reporter, reg
 		Reporter:      reporter,
 		Logger:        log,
 		Workspace:     ws,
+		Name:          name,
+		Registrar:     reg,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("opening the session manager: %w", err)
