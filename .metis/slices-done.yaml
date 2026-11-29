@@ -408,3 +408,17 @@ slices:
       reviewed: true
       review_cycles: 1
       created: ""
+    - id: phase-2-ws-2.7
+      title: Session tokens and the host proxy
+      type: feat
+      priority: p2
+      risk: high
+      stage: credentials
+      coder: claude-code/opus-5-5
+      reviewer: codex/gpt-6-astra
+      plan: .metis/plans/phase-2-plan.md
+      plan_section: §2.7
+      coded: true
+      reviewed: true
+      review_cycles: 1
+      created: ""
