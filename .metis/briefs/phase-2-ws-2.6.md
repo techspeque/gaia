@@ -230,9 +230,16 @@ Decisions within the brief, for the Reviewer:
 - **Export environment**: the node's own environment without
   `SessionRemovedEnvVars`, plus the XDG variables; the profile env is not
   kept on disk for a later daemon.
-- **`RunArgs`** go after a `run` subcommand only, as the brief says. An
-  interactive `opencode` (no `run`) is not given `--standalone`; the
-  confirmation says every command needs it. Open item for the Human.
+- **`RunArgs`** went after a `run` subcommand only, as the brief first
+  said; an interactive `opencode` (no `run`) was not given `--standalone`.
+  Decided by the Human on 2026-11-29, answering the review's question:
+  every opencode start under a subscription profile gets `--standalone`,
+  the interactive one (no subcommand) included, as well as `run`,
+  `auth import` and `auth export`. This replaces "added to `run` only"
+  above. Add a test for the interactive argv. The interactive start was
+  not tried against the real opencode in the confirmation
+  (`docs/agents.md` tried `auth list`, `auth import`, `auth export` and
+  `run`); say so in `docs/agents.md`.
 - **XDG base-directory variables** join `SessionRemovedEnvVars`, so a
   Claude Code profile session no longer inherits them either.
 - A `lost` session's directory stays until the session is found ended
