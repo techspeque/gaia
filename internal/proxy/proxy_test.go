@@ -79,6 +79,22 @@ func newUpstream(t *testing.T, h http.HandlerFunc) *upstream {
 	return u
 }
 
+// downUpstream is an upstream that is down: it closes every connection
+// without answering. It keeps its port for the whole test. A closed
+// server's port is free again, and with packages tested in parallel
+// another test process's server can take it, answer the request (with the
+// planted key in it) and get a request it never expected (fix-0006).
+func downUpstream(t *testing.T) *upstream {
+	t.Helper()
+	return newUpstream(t, func(w http.ResponseWriter, _ *http.Request) {
+		c, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			panic(http.ErrAbortHandler) // closes the connection all the same
+		}
+		_ = c.Close()
+	})
+}
+
 func (u *upstream) got() []recorded {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -431,9 +447,8 @@ func TestPathCannotLeaveRoute(t *testing.T) {
 // TestUpstreamDown: 502 with a fixed message; neither the key nor the
 // token is in the body or the log.
 func TestUpstreamDown(t *testing.T) {
-	up := newUpstream(t, nil)
+	up := downUpstream(t)
 	h, log := serve(t, up, fakeAuth{provider: "anthropic"}, provider("anthropic"))
-	up.Close()
 	req := httptest.NewRequest(http.MethodPost, core.ProxyPrefix+"/anthropic/v1/messages", strings.NewReader("{}"))
 	req.Header.Set("x-api-key", plantedToken)
 	rec := httptest.NewRecorder()

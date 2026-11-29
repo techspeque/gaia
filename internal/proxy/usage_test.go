@@ -239,10 +239,9 @@ func TestUsageGzip(t *testing.T) {
 
 // TestUsageNoEventWhenUpstreamDown: no response, no event.
 func TestUsageNoEventWhenUpstreamDown(t *testing.T) {
-	up := newUpstream(t, nil)
+	up := downUpstream(t)
 	rec := &usageLog{}
 	h, _ := serveWith(t, up, fakeAuth{provider: "anthropic"}, rec, provider("anthropic"))
-	up.Close()
 	req := httptest.NewRequest(http.MethodPost, core.ProxyPrefix+"/anthropic/v1/messages", strings.NewReader("{}"))
 	req.Header.Set("x-api-key", plantedToken)
 	rr := httptest.NewRecorder()

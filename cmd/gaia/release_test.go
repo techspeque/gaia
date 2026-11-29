@@ -255,7 +255,8 @@ func TestReleaseTailnetNoTCPListener(t *testing.T) {
 		"host", "--state", filepath.Join(t.TempDir(), "state"),
 		"--tailnet", "--control-url", control.HTTPTestServer.URL, "--allow", "tag:gaia")
 	d.waitReadyWithin(t, 60*time.Second)
-	if startedField(t, d.stderr.String(), "tailnet_addr") == "" {
+	started := d.waitLog(t, 10*time.Second, "host started", loggedLine(`"msg":"host started"`))
+	if startedField(t, started, "tailnet_addr") == "" {
 		t.Fatalf("host did not join the tailnet\nstderr:\n%s", d.stderr)
 	}
 	l, err := tcpListeners(pid)

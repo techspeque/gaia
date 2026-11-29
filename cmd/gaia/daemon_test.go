@@ -77,13 +77,18 @@ type daemon struct {
 }
 
 type lockedBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
+	mu      sync.Mutex
+	b       bytes.Buffer
+	changed chan struct{} // closed by the next Write; nil when no one waits
 }
 
 func (l *lockedBuffer) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.changed != nil {
+		close(l.changed)
+		l.changed = nil
+	}
 	return l.b.Write(p)
 }
 
@@ -91,6 +96,49 @@ func (l *lockedBuffer) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.b.String()
+}
+
+// next returns what the buffer holds and a channel closed by the next Write.
+func (l *lockedBuffer) next() (string, <-chan struct{}) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.changed == nil {
+		l.changed = make(chan struct{})
+	}
+	return l.b.String(), l.changed
+}
+
+// waitLog returns the daemon's stderr once ok holds for it. A daemon's
+// stderr reaches the test through a pipe and a copying goroutine, so a
+// line the daemon wrote before an event the test saw (an answered request)
+// may not be in d.stderr yet; a check of a log line waits for it here. It
+// fails after within, or when the daemon exits without ok holding.
+func (d *daemon) waitLog(t *testing.T, within time.Duration, what string, ok func(string) bool) string {
+	t.Helper()
+	timeout := time.NewTimer(within)
+	defer timeout.Stop()
+	for {
+		out, changed := d.stderr.next()
+		if ok(out) {
+			return out
+		}
+		select {
+		case <-changed:
+		case <-d.exited:
+			// Wait has returned, so the copy of stderr is complete.
+			if out := d.stderr.String(); ok(out) {
+				return out
+			}
+			t.Fatalf("%s: the daemon exited without logging it: %v\nstderr:\n%s", what, d.exitErr, d.stderr)
+		case <-timeout.C:
+			t.Fatalf("%s: not logged within %s\nstderr:\n%s", what, within, d.stderr)
+		}
+	}
+}
+
+// loggedLine is logged as a waitLog condition.
+func loggedLine(parts ...string) func(string) bool {
+	return func(out string) bool { return logged(out, parts...) }
 }
 
 func skipIfNoDaemon(t *testing.T) {
