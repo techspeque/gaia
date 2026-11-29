@@ -427,7 +427,9 @@ Reviews are cross-vendor by default.
 
 ## Accuracy Rules
 
-(None configured)
+Project invariants that must never be violated:
+1. Run the installed claude or opencode only with a throwaway HOME, private configuration and data directories (CLAUDE_CONFIG_DIR; the four XDG_* variables and --standalone for opencode) and fake credentials. Never run opencode auth export, auth list or any login command against the real home directory, and never print a real stored credential.
+
 
 ## Review Checklist
 
