@@ -27,9 +27,9 @@ slices:
       reviewer: codex/gpt-6-astra
       plan: .metis/plans/phase-2-plan.md
       plan_section: §2.10
-      coded: true
+      coded: false
       reviewed: false
-      review_cycles: 0
+      review_cycles: 1
       created: ""
     - id: phase-2-gate
       title: 'Phase 2 gate: composed-system validation'

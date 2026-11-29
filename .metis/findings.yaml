@@ -492,3 +492,12 @@ findings:
       file: internal/proxy/usage.go
       commit: 99ac5575cf5b5696357f9835e08b758f96a57c35
       evidence: test TestUsageUnknownCounts
+    - id: f-043
+      date: "2026-11-29"
+      slice: phase-2-ws-2.10
+      severity: P2
+      category: behavior
+      finding: SECURITY.md:118 — Rotation guidance incorrectly says every running session keeps its old credential until exit; internal/host/proxy.go:124 reads the current stored API key on each request, so running API-key sessions use the replacement immediately. Distinguish subscription loans from API-key rotation and document that rotating a key does not revoke an existing session token.
+      status: open
+      cycle: 1
+      file: SECURITY.md
