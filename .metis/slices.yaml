@@ -31,6 +31,10 @@ slices:
       reviewed: false
       review_cycles: 0
       created: ""
+      waiting:
+        reason: Plan §2.8 task 1 needs the installed claude and opencode run against a local upstream with fake values (claude -p with ANTHROPIC_BASE_URL=http://127.0.0.1:P/anthropic + ANTHROPIC_AUTH_TOKEN + fresh CLAUDE_CONFIG_DIR; opencode run --standalone with private XDG_* dirs, OPENCODE_CONFIG_CONTENT provider.openai.options.baseURL=http://127.0.0.1:P/openai/v1 + OPENAI_API_KEY; see brief 'Confirmation first') before any code; this session is denied permission to run claude/opencode — allow it, or run the check and record it in docs/agents.md?
+        since: "2026-11-29T01:27:08Z"
+        human: true
     - id: phase-2-ws-2.9
       title: Usage capture and `gaia usage`
       type: feat
