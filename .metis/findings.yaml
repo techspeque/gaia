@@ -444,3 +444,12 @@ findings:
       file: cmd/gaia/cli/wait.go
       commit: 61299be7c604dd5f256cba06482f81e1d06b9507
       evidence: test TestWaitInterruptAfterCredentialGranted
+    - id: f-039
+      date: "2026-11-29"
+      slice: phase-2-ws-2.6
+      severity: P2
+      category: correctness
+      finding: internal/core/injection.go:124 — WithRunArgs returns interactive opencode argv unchanged, contrary to the Human decision in the committed brief requiring --standalone on every subscription-profile start. internal/core/injection_test.go:112 explicitly expects the old behavior, and docs/agents.md:222 still describes run-only insertion without the required interactive-confirmation limitation. Apply --standalone to interactive and other subscription-profile starts as required, update the interactive argv regression test, and document that interactive startup was not confirmed against the real CLI.
+      status: open
+      cycle: 1
+      file: internal/core/injection.go
