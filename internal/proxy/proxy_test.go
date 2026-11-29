@@ -47,11 +47,13 @@ var (
 	testCredential = core.NewCredentialID([16]byte{4, 5, 6})
 )
 
-// upstream records every request it gets.
+// upstream records every request it gets. legs is the timeline of the
+// test case's requests through it (legs_test.go).
 type upstream struct {
 	*httptest.Server
 	mu   sync.Mutex
 	reqs []recorded
+	legs *legs
 }
 
 type recorded struct {
@@ -62,12 +64,17 @@ type recorded struct {
 
 func newUpstream(t *testing.T, h http.HandlerFunc) *upstream {
 	t.Helper()
-	u := &upstream{}
-	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	u := &upstream{legs: newLegs()}
+	u.Server = httptest.NewUnstartedServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		u.mu.Lock()
 		u.reqs = append(u.reqs, recorded{r.Method, r.URL.Path, r.URL.RawPath, r.URL.RawQuery, r.Host, r.Header.Clone(), b})
 		u.mu.Unlock()
+		u.legs.addf("upstream handler started for %s from %s", r.Method, r.RemoteAddr)
+		w := &legWriter{ResponseWriter: rw}
+		defer func() {
+			u.legs.addf("upstream handler for %s returned: wrote %d bytes, write error %v", r.RemoteAddr, w.n, w.err)
+		}()
 		if h != nil {
 			h(w, r)
 			return
@@ -75,6 +82,8 @@ func newUpstream(t *testing.T, h http.HandlerFunc) *upstream {
 		w.Header().Set("X-Upstream", "yes")
 		_, _ = w.Write([]byte("upstream answer"))
 	}))
+	u.Config.ConnState = connStates(u.legs, "upstream")
+	u.Start()
 	t.Cleanup(u.Close)
 	return u
 }
@@ -128,8 +137,10 @@ func serveWith(t *testing.T, up *upstream, auth Authorizer, rec UsageRecorder, p
 		t.Fatal(err)
 	}
 	var log bytes.Buffer
-	return New(Options{Prefix: core.ProxyPrefix, Routes: routes, Auth: auth, Usage: rec,
-		Logger: slog.New(slog.NewJSONHandler(&log, nil))}), &log
+	p := New(Options{Prefix: core.ProxyPrefix, Routes: routes, Auth: auth, Usage: rec,
+		Logger: slog.New(slog.NewJSONHandler(&log, nil))})
+	traceLegs(p, up)
+	return p, &log
 }
 
 func hostOf(u string) string {

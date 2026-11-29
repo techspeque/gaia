@@ -103,10 +103,11 @@ func sendThrough(t *testing.T, provider string, status int, hdr map[string]strin
 		writeChunks(w, body, chunk)
 	})
 	rec := &usageLog{}
-	h, _ := serveWith(t, up, fakeAuth{provider: provider}, rec, providerRow(provider))
-	front := httptest.NewServer(h)
+	h, log := serveWith(t, up, fakeAuth{provider: provider}, rec, providerRow(provider))
+	reportLegs(t, up, log)
+	front := newFront(t, up, h)
 	defer front.Close()
-	got := post(t, front.URL, providerRow(provider).Route)
+	got := post(t, up, front.URL, providerRow(provider).Route)
 	return got, rec.wait(t, 1)[0]
 }
 
@@ -128,13 +129,14 @@ func writeChunks(w http.ResponseWriter, body []byte, chunk int) {
 
 // post sends a request on route to the proxy at base and returns the
 // body the client received. It asks for no compression, so the client
-// sees the upstream's bytes as sent.
-func post(t *testing.T, base, route string) []byte {
+// sees the upstream's bytes as sent. The request's legs go on up's
+// timeline.
+func post(t *testing.T, up *upstream, base, route string) []byte {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodPost, base+core.ProxyPrefix+route+"/v1/messages", strings.NewReader(`{}`))
 	req.Header.Set("x-api-key", plantedToken)
 	req.Header.Set("Accept-Encoding", "identity")
-	res, err := http.DefaultClient.Do(req)
+	res, err := clientDo(up, req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +329,8 @@ func TestUsageBoundedMemory(t *testing.T) {
 				}
 			})
 			rec := &usageLog{}
-			h, _ := serveWith(t, up, fakeAuth{provider: "anthropic"}, rec, provider("anthropic"))
+			h, log := serveWith(t, up, fakeAuth{provider: "anthropic"}, rec, provider("anthropic"))
+			reportLegs(t, up, log)
 			var mu sync.Mutex
 			peak := -1
 			h.captured = func(c *capture) {
@@ -335,11 +338,11 @@ func TestUsageBoundedMemory(t *testing.T) {
 				peak = c.peak
 				mu.Unlock()
 			}
-			front := httptest.NewServer(h)
+			front := newFront(t, up, h)
 			defer front.Close()
 			req, _ := http.NewRequest(http.MethodPost, front.URL+core.ProxyPrefix+"/anthropic/v1/messages", strings.NewReader("{}"))
 			req.Header.Set("x-api-key", plantedToken)
-			res, err := http.DefaultClient.Do(req)
+			res, err := clientDo(up, req)
 			if err != nil {
 				t.Fatal(err)
 			}
