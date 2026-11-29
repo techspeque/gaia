@@ -136,9 +136,31 @@ func (d *daemon) waitLog(t *testing.T, within time.Duration, what string, ok fun
 	}
 }
 
-// loggedLine is logged as a waitLog condition.
+// loggedLine is logged as a waitLog condition, over complete log records
+// only: the pipe copy can end inside a record, so an unterminated final
+// fragment holding every part is not a record yet.
 func loggedLine(parts ...string) func(string) bool {
-	return func(out string) bool { return logged(out, parts...) }
+	return func(out string) bool {
+		complete := out[:strings.LastIndexByte(out, '\n')+1]
+		return logged(complete, parts...)
+	}
+}
+
+// TestWaitLogWaitsForCompleteRecord: a "host started" record delivered in
+// two writes, the first already holding the message field, satisfies the
+// wait only once the record is complete and its fields can be read.
+func TestWaitLogWaitsForCompleteRecord(t *testing.T) {
+	d := &daemon{stderr: &lockedBuffer{}, exited: make(chan struct{})}
+	cond := loggedLine(`"msg":"host started"`)
+	_, _ = d.stderr.Write([]byte(`{"level":"INFO","msg":"Tailscale is starting"}` + "\n" + `{"level":"INFO","msg":"host started","tail`))
+	if cond(d.stderr.String()) {
+		t.Fatal("an unterminated fragment satisfied the wait")
+	}
+	go func() { _, _ = d.stderr.Write([]byte(`net_addr":"100.64.0.1"}` + "\n")) }()
+	started := d.waitLog(t, 5*time.Second, "host started", cond)
+	if got := startedField(t, started, "tailnet_addr"); got != "100.64.0.1" {
+		t.Fatalf("tailnet_addr = %q, want 100.64.0.1\nstderr:\n%s", got, started)
+	}
 }
 
 func skipIfNoDaemon(t *testing.T) {
