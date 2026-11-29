@@ -128,7 +128,7 @@ func New(st *store.Store, opts Options) *Server {
 	s := &Server{st: st, opts: opts, log: opts.Logger}
 	s.proxy = proxy.New(proxy.Options{
 		Prefix: core.ProxyPrefix, Routes: opts.ProxyRoutes, Auth: s, Transport: opts.ProxyTransport,
-		Logger: opts.Logger, Registrar: opts.Registrar,
+		Logger: opts.Logger, Registrar: opts.Registrar, Usage: s, Now: opts.Now,
 	})
 	return s
 }
@@ -256,7 +256,8 @@ func (s *Server) patterns(socket bool) *patternMux {
 	s.sessionRoutes(mux, socket)
 	s.credentialRoutes(mux, socket)
 	s.profileRoutes(mux)
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	s.usageRoutes(mux)
+	mux.HandleFunc("/",func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, core.NewError(core.CodeNotFound, "no such endpoint"))
 	})
 	return mux

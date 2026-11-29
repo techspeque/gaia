@@ -55,9 +55,20 @@ func tokenRefused() error {
 }
 
 // Authorize implements proxy.Authorizer: it returns the API key a request
-// carrying token may use on the route of provider. The caller must be the
-// registered node of the token's session; see the package comment.
-func (s *Server) Authorize(r *http.Request, token core.Secret, provider string) (core.Secret, error) {
+// carrying token may use on the route of provider, with the session and
+// credential the token was issued for. The caller must be the registered
+// node of the token's session; see the package comment.
+func (s *Server) Authorize(r *http.Request, token core.Secret, provider string) (proxy.Grant, error) {
+	var g store.TokenGrant
+	key, err := s.authorizeKey(r, token, provider, &g)
+	if err != nil {
+		return proxy.Grant{}, err
+	}
+	return proxy.Grant{Key: key, Session: g.SessionID, Credential: g.CredentialID}, nil
+}
+
+// authorizeKey is Authorize's check; it sets *grant to the token's row.
+func (s *Server) authorizeKey(r *http.Request, token core.Secret, provider string, grant *store.TokenGrant) (core.Secret, error) {
 	ctx := r.Context()
 	tok := token.Reveal()
 	if !proxy.WellFormed(tok) {
@@ -126,6 +137,7 @@ func (s *Server) Authorize(r *http.Request, token core.Secret, provider string) 
 		return core.Secret{}, core.NewError(core.CodeUnavailable, msg)
 	}
 	s.register(key)
+	*grant = g
 	return key, nil
 }
 

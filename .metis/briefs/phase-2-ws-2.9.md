@@ -179,4 +179,36 @@ None.
 
 ## Report
 
-Filled at implementation.
+- Added: `internal/proxy/usage.go` (`UsageEvent`, `UsageRecorder`,
+  `MaxUsageBody`, `MaxUsageEvent`, the capture on `ModifyResponse`, the
+  incremental SSE parser, the Anthropic and OpenAI readers);
+  `internal/store/usage.go` (`UsageEvent`, `CreateUsageEvent`,
+  `UsageTotal`, `UsageTotals`); `internal/core/usage.go` (`UsagePath`,
+  `UsageSinceParam`, `ParseUsageSince`, `UsageResponse`,
+  `CredentialUsage`, `ModelUsage`); `internal/host/usage.go`
+  (`RecordUsage`, `Usage`, `GET /api/v1/usage`); `cmd/gaia/cli/usage.go`
+  (`gaia usage`, `Client.Usage`); `testdata/usage/` (six response
+  fixtures and their expected counts); `testdata/contract/gaia/api-v1/usage.json`.
+- Changed: `proxy.Authorizer.Authorize` returns `proxy.Grant` (key,
+  session, credential); `proxy.Options.Usage`, `Now`;
+  `host.Server.Authorize` fills the grant (`authorizeKey` holds the
+  unchanged 2.7 check); `host.New` passes the server as the recorder;
+  `patterns` adds the usage route; `cmd/gaia/main.go` dispatch and usage
+  text; `testdata/contract/README.md` row.
+- Tests: as in the test plan. `TestStreamsEventByEvent` runs with capture
+  off and on. `TestUsageBoundedMemory` sends 100 MB SSE and 100 MB plain
+  through the proxy: bytes equal by SHA-256, capture peak ≤ its bound.
+- Checks: `go test -race -count=1 -tags ts_omit_peerapiserver
+  ./internal/proxy/ ./internal/store/ ./internal/core/ ./internal/host/
+  ./cmd/gaia/cli/` passes.
+- Decisions: the event is recorded synchronously on the body's Close,
+  after every byte has been written and flushed to the client, so tests
+  are deterministic and no goroutine outlives the request. Counts are
+  kept only for a complete body; a stream needs its completing event
+  (`message_stop`, `[DONE]`, `response.completed`). Anthropic tokens in
+  include both cache counts. A removed credential is named by its last
+  credential event and has kind ""; with neither events nor a row its id
+  is the name. The built-in store's backend reference is the credential
+  id, already public in `gaia creds list`; the host test checks for a
+  reference only when it differs, and for the word "backend" always.
+  `Client.Fail` maps a host's 403 to exit 99, as for other commands.

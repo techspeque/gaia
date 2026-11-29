@@ -84,7 +84,7 @@ func newProxyEnv(t *testing.T) *proxyEnv {
 	}
 	// As New builds it, over the test upstream.
 	e.s.proxy = proxy.New(proxy.Options{Prefix: core.ProxyPrefix, Routes: routes, Auth: e.s,
-		Logger: e.s.log, Registrar: e.s.opts.Registrar})
+		Logger: e.s.log, Registrar: e.s.opts.Registrar, Usage: e.s, Now: e.s.opts.Now})
 	e.h = e.s.TailnetHandler(fakeWhoIs{
 		addrA: {NodeName: "node-a", Tags: []string{"tag:gaia"}, StableID: "nSTABLEA"},
 		addrB: {NodeName: "node-b", Tags: []string{"tag:gaia"}, StableID: "nSTABLEB"},

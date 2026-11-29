@@ -28,18 +28,24 @@ type fakeAuth struct {
 	err      error
 }
 
-func (a fakeAuth) Authorize(_ *http.Request, tok core.Secret, provider string) (core.Secret, error) {
+func (a fakeAuth) Authorize(_ *http.Request, tok core.Secret, provider string) (Grant, error) {
 	if a.err != nil {
-		return core.Secret{}, a.err
+		return Grant{}, a.err
 	}
 	if tok.Reveal() != plantedToken {
-		return core.Secret{}, core.NewError(core.CodeUnauthorized, "unknown token")
+		return Grant{}, core.NewError(core.CodeUnauthorized, "unknown token")
 	}
 	if provider != a.provider {
-		return core.Secret{}, core.NewError(core.CodeForbidden, "another route")
+		return Grant{}, core.NewError(core.CodeForbidden, "another route")
 	}
-	return core.NewSecret(plantedKey), nil
+	return Grant{Key: core.NewSecret(plantedKey), Session: testSession, Credential: testCredential}, nil
 }
+
+// The session and credential fakeAuth grants.
+var (
+	testSession    = core.NewSessionID([16]byte{1, 2, 3})
+	testCredential = core.NewCredentialID([16]byte{4, 5, 6})
+)
 
 // upstream records every request it gets.
 type upstream struct {
@@ -91,6 +97,12 @@ func provider(name string) core.Provider {
 // log buffer.
 func serve(t *testing.T, up *upstream, auth Authorizer, providers ...core.Provider) (http.Handler, *bytes.Buffer) {
 	t.Helper()
+	return serveWith(t, up, auth, nil, providers...)
+}
+
+// serveWith is serve with usage recorded to rec, when not nil.
+func serveWith(t *testing.T, up *upstream, auth Authorizer, rec UsageRecorder, providers ...core.Provider) (*Proxy, *bytes.Buffer) {
+	t.Helper()
 	over := map[string]string{}
 	for _, p := range providers {
 		over[p.Name] = up.URL + strings.TrimPrefix(p.Upstream, "https://"+hostOf(p.Upstream))
@@ -100,7 +112,7 @@ func serve(t *testing.T, up *upstream, auth Authorizer, providers ...core.Provid
 		t.Fatal(err)
 	}
 	var log bytes.Buffer
-	return New(Options{Prefix: core.ProxyPrefix, Routes: routes, Auth: auth,
+	return New(Options{Prefix: core.ProxyPrefix, Routes: routes, Auth: auth, Usage: rec,
 		Logger: slog.New(slog.NewJSONHandler(&log, nil))}), &log
 }
 
@@ -263,8 +275,15 @@ func TestRoutes(t *testing.T) {
 }
 
 // TestStreamsEventByEvent: the client reads each event before the
-// upstream sends the next.
+// upstream sends the next, with usage capture off and on (plan §2.9).
 func TestStreamsEventByEvent(t *testing.T) {
+	t.Run("capture off", func(t *testing.T) { streamsEventByEvent(t, nil) })
+	rec := &usageLog{}
+	t.Run("capture on", func(t *testing.T) { streamsEventByEvent(t, rec) })
+	rec.wait(t, 1)
+}
+
+func streamsEventByEvent(t *testing.T, rec UsageRecorder) {
 	next := make(chan struct{})
 	up := newUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -280,7 +299,7 @@ func TestStreamsEventByEvent(t *testing.T) {
 			}
 		}
 	})
-	h, _ := serve(t, up, fakeAuth{provider: "anthropic"}, provider("anthropic"))
+	h, _ := serveWith(t, up, fakeAuth{provider: "anthropic"}, rec, provider("anthropic"))
 	front := httptest.NewServer(h)
 	defer front.Close()
 	req, _ := http.NewRequest(http.MethodPost, front.URL+core.ProxyPrefix+"/anthropic/v1/messages", strings.NewReader(`{"stream":true}`))
@@ -362,8 +381,8 @@ func TestRefusedReachNoUpstream(t *testing.T) {
 
 type emptyKey struct{}
 
-func (emptyKey) Authorize(*http.Request, core.Secret, string) (core.Secret, error) {
-	return core.Secret{}, nil
+func (emptyKey) Authorize(*http.Request, core.Secret, string) (Grant, error) {
+	return Grant{}, nil
 }
 
 // TestPathCannotLeaveRoute: dot segments, empty segments and encoded

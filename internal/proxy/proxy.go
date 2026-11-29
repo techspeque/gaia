@@ -10,6 +10,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/techspeque/gaia/internal/core"
 )
@@ -65,14 +66,23 @@ func DefaultRoutes() []Route {
 	return r
 }
 
+// Grant is what an Authorizer lets a request use: the API key to send,
+// and the session and credential the request is made for, which its usage
+// event names.
+type Grant struct {
+	Key        core.Secret
+	Session    core.SessionID
+	Credential core.CredentialID
+}
+
 // Authorizer decides whether a request may use a session token on the
-// route of provider, and returns the API key to send for it. A refusal is
+// route of provider, and returns the grant to send it with. A refusal is
 // a *core.Error: CodeUnauthorized for a token that is unknown, revoked or
 // whose session ended; CodeForbidden for a caller or route the token does
 // not cover; CodeUnavailable when the key cannot be read. Its message must
 // hold no header value.
 type Authorizer interface {
-	Authorize(r *http.Request, token core.Secret, provider string) (core.Secret, error)
+	Authorize(r *http.Request, token core.Secret, provider string) (Grant, error)
 }
 
 // Options configures a Proxy.
@@ -93,6 +103,11 @@ type Options struct {
 	// Registrar takes the token and the key of every request it lets
 	// through, before they are used.
 	Registrar core.SecretRegistrar
+	// Usage records one event per upstream response, read from a copy of
+	// the response as it passes (ADR-0005 rule 4). Nil: no capture.
+	Usage UsageRecorder
+	// Now is the clock of usage events. Default: time.Now.
+	Now func() time.Time
 }
 
 // Proxy is the pass-through reverse proxy (ADR-0005). It changes only the
@@ -105,6 +120,10 @@ type Proxy struct {
 	auth   Authorizer
 	log    *slog.Logger
 	reg    core.SecretRegistrar
+	usage  UsageRecorder
+	now    func() time.Time
+	// captured, when set (by tests), sees each capture as it finishes.
+	captured func(*capture)
 }
 
 type route struct {
@@ -116,7 +135,7 @@ type route struct {
 type grantKey struct{}
 
 type grant struct {
-	key  core.Secret
+	Grant
 	tail string // the escaped path after the route
 }
 
@@ -131,7 +150,11 @@ func New(o Options) *Proxy {
 		t.DisableCompression = true
 		o.Transport = t
 	}
-	p := &Proxy{prefix: strings.TrimSuffix(o.Prefix, "/"), routes: map[string]*route{}, auth: o.Auth, log: o.Logger, reg: o.Registrar}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	p := &Proxy{prefix: strings.TrimSuffix(o.Prefix, "/"), routes: map[string]*route{}, auth: o.Auth, log: o.Logger,
+		reg: o.Registrar, usage: o.Usage, now: o.Now}
 	for _, r := range o.Routes {
 		name := strings.TrimPrefix(r.Provider.Route, "/")
 		if _, dup := p.routes[name]; dup || r.Upstream == nil {
@@ -144,6 +167,9 @@ func New(o Options) *Proxy {
 			FlushInterval: -1,
 			ErrorLog:      slog.NewLogLogger(o.Logger.Handler(), slog.LevelWarn),
 			ErrorHandler:  p.upstreamFailed(rt),
+		}
+		if p.usage != nil {
+			rt.rp.ModifyResponse = p.captureUsage(rt)
 		}
 		p.routes[name] = rt
 	}
@@ -182,8 +208,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.refuse(w, r, name, core.NewError(core.CodeUnavailable, "the proxy has no token check"))
 		return
 	}
-	key, err := p.auth.Authorize(r, tok, rt.Provider.Name)
-	if err == nil && key.Empty() {
+	g, err := p.auth.Authorize(r, tok, rt.Provider.Name)
+	if err == nil && g.Key.Empty() {
 		err = core.NewError(core.CodeUnavailable, "the credential has no key")
 	}
 	if err != nil {
@@ -192,9 +218,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.reg != nil {
 		p.reg.Register(tok)
-		p.reg.Register(key)
+		p.reg.Register(g.Key)
 	}
-	ctx := context.WithValue(r.Context(), grantKey{}, grant{key: key, tail: tail})
+	ctx := context.WithValue(r.Context(), grantKey{}, grant{Grant: g, tail: tail})
 	rt.rp.ServeHTTP(w, r.WithContext(ctx))
 }
 
@@ -219,7 +245,7 @@ func (rt *route) rewrite(pr *httputil.ProxyRequest) {
 	out.Host = ""
 	out.Header.Del("X-Api-Key")
 	out.Header.Del("Authorization")
-	out.Header.Set(rt.Provider.KeyHeader, rt.Provider.KeyPrefix+g.key.Reveal())
+	out.Header.Set(rt.Provider.KeyHeader, rt.Provider.KeyPrefix+g.Key.Reveal())
 }
 
 // upstreamFailed answers a request whose upstream could not be reached or

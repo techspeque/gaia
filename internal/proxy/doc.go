@@ -4,6 +4,9 @@
 // token's credential. The token is removed, the key set in the row's
 // header, and the request and its answer forwarded unchanged.
 //
-// It is the one leaf allowed to import creds. Usage capture is a later
-// slice.
+// With a UsageRecorder, each upstream response's model and token counts
+// are read from a bounded copy of its bytes as they pass, and one usage
+// event is recorded per response (usage.go).
+//
+// It is the one leaf allowed to import creds.
 package proxy

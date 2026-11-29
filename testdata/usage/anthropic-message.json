@@ -1,0 +1,1 @@
+{"id":"msg_TESTFIXTURE0000000000000001","type":"message","role":"assistant","model":"claude-test-model-1","content":[{"type":"text","text":"An invented answer for the usage fixture."}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":1200,"cache_creation_input_tokens":300,"cache_read_input_tokens":45,"output_tokens":87}}

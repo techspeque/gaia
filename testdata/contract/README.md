@@ -20,6 +20,7 @@ land, one directory per API version:
 | `gaia/api-v1/credentials.json` | `gaia creds list -o json` with an API key and three subscriptions, by name; metadata only, neutral ids, names and times | `internal/core` (shape, byte for byte, each credential's metadata valid); the `gaia creds list` writer once it lands |
 | `gaia/api-v1/profiles-empty.json` | `gaia profiles list -o json` with no profiles | `internal/core` (shape, byte for byte); the `gaia profiles list` writer once it lands |
 | `gaia/api-v1/profiles.json` | `gaia profiles list -o json` with an API-key profile, a two-subscription pool and a profile with no default argv, by name, over the credentials of `credentials.json` | `internal/core` (shape, byte for byte, each pool valid against `credentials.json`); the `gaia profiles list` writer once it lands |
+| `gaia/api-v1/usage.json` | `gaia usage --since 24h -o json` over the credentials of `credentials.json` and a removed API key: an API key with two models, three subscriptions with sessions and running time, by name; neutral ids, names, counts and times | `internal/core` (shape, byte for byte, ordering, no backend); `cmd/gaia/cli` (the `gaia usage` writer, byte for byte) |
 
 A change to one of these shapes is a breaking change for its readers. The launcher contract Gaia provides is
 `docs/contracts/launcher-v1.md`.

@@ -1,0 +1,15 @@
+event: response.created
+data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_TESTFIXTURE0000000000000002","object":"response","created_at":1764000003,"status":"in_progress","model":"gpt-test-model-4","output":[],"usage":null}}
+
+event: response.in_progress
+data: {"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_TESTFIXTURE0000000000000002","object":"response","created_at":1764000003,"status":"in_progress","model":"gpt-test-model-4","output":[],"usage":null}}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","sequence_number":2,"item_id":"msg_TESTFIXTURE0000000000000004","output_index":0,"content_index":0,"delta":"An invented streamed answer."}
+
+event: response.output_text.done
+data: {"type":"response.output_text.done","sequence_number":3,"item_id":"msg_TESTFIXTURE0000000000000004","output_index":0,"content_index":0,"text":"An invented streamed answer."}
+
+event: response.completed
+data: {"type":"response.completed","sequence_number":4,"response":{"id":"resp_TESTFIXTURE0000000000000002","object":"response","created_at":1764000003,"status":"completed","model":"gpt-test-model-4","output":[{"type":"message","id":"msg_TESTFIXTURE0000000000000004","status":"completed","role":"assistant","content":[{"type":"output_text","text":"An invented streamed answer.","annotations":[]}]}],"usage":{"input_tokens":88,"input_tokens_details":{"cached_tokens":0},"output_tokens":9,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":97}}}
+

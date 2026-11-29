@@ -84,6 +84,10 @@ const usage = `usage: gaia <command> [flags]
                                 credentials, lent in --cred order
   profiles list [-o text|json]  list profiles
   profiles remove NAME          remove a profile
+  usage [--since DURATION] [-o text|json]
+                                usage per credential: sessions lent and
+                                their running time, and API-key requests
+                                and tokens by model; --since such as 7d
   service install (host [--node] [--tailnet ...] | node --host NAME)
                                 run the daemon as a user service (systemd
                                 user unit or launchd agent) and start it
@@ -128,6 +132,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cli.Unlock(args[1:], cliEnv(stdout, stderr))
 	case "profiles":
 		return cli.Profiles(args[1:], cliEnv(stdout, stderr))
+	case "usage":
+		return cli.Usage(args[1:], cliEnv(stdout, stderr))
 	case "service":
 		return runService(args[1:], stdout, stderr, runtime.GOOS)
 	case "supervise":
