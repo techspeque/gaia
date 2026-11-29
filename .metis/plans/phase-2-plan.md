@@ -513,11 +513,10 @@ Acceptance criteria:
 > the phase). The run uses one signed release build, carrying the
 > `ts_omit_peerapiserver` tag, on the gate machines. Scenarios marked
 > (Phase 1) are the Phase 1 gate's own, with the real-agent scenario
-> changed to use credentials from Gaia. When this gate passes, the Human
-> clears the wait on `phase-1-gate`; its brief cites this run's evidence
-> scenario by scenario and adds no run of its own, the launcher contract is
-> marked v1 in the same change, and it is reviewed and closed before
-> `phase-2-gate` is.
+> changed to use credentials from Gaia. The `phase-1-gate` slice was
+> removed on 2026-11-29 (Human): this gate is the only one, and its run is
+> the evidence for both phases. The launcher contract is marked v1 in this
+> gate's change.
 
 Composition scenarios to validate:
 - [ ] (Phase 1) On two real machines with no agent signed in on either, `metis auto` on a real repository runs one slice with the coder on one node (Claude Code, subscription profile) and the reviewer on the other (opencode, ChatGPT subscription profile), both through `gaia run --profile … --wait`
