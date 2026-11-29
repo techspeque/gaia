@@ -486,6 +486,9 @@ findings:
       severity: P2
       category: behavior
       finding: 'internal/proxy/usage.go:346 — A malformed SSE usage event is ignored without invalidating capture, so a later message_stop or [DONE] marks stale counts complete. Reproduced through the proxy with message_start(input=10, output=1), malformed message_delta, then message_stop: one event records 10/1 rather than NULL counts, violating the brief’s malformed-body rule. Preserve malformed-parse failure through completion and record unknown counts while forwarding bytes unchanged; add a regression covering malformed usage followed by a completion marker.'
-      status: open
+      status: resolved
+      resolved_by: commit 99ac5575cf5b; test TestUsageUnknownCounts
       cycle: 1
       file: internal/proxy/usage.go
+      commit: 99ac5575cf5b5696357f9835e08b758f96a57c35
+      evidence: test TestUsageUnknownCounts
