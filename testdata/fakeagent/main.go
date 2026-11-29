@@ -52,8 +52,8 @@
 //	               store the login with "-r" appended, as a client refreshing
 //	               it would; then run STEPS. TEXT is ignored.
 //
-// Arguments starting with "--" after "auth import", "auth export" and
-// "run" are ignored. Any other argv runs its steps as usual.
+// Arguments starting with "--" are ignored, in every argv. Any other argv
+// runs its steps as usual.
 package main
 
 import (
@@ -236,7 +236,7 @@ func opencodeArgs(args []string) []string {
 		}
 		return append([]string{"oc-login"}, steps...)
 	}
-	return args
+	return rest(0)
 }
 
 // ocLoginPath is where the fake opencode keeps its login.
