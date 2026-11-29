@@ -450,6 +450,9 @@ findings:
       severity: P2
       category: correctness
       finding: internal/core/injection.go:124 — WithRunArgs returns interactive opencode argv unchanged, contrary to the Human decision in the committed brief requiring --standalone on every subscription-profile start. internal/core/injection_test.go:112 explicitly expects the old behavior, and docs/agents.md:222 still describes run-only insertion without the required interactive-confirmation limitation. Apply --standalone to interactive and other subscription-profile starts as required, update the interactive argv regression test, and document that interactive startup was not confirmed against the real CLI.
-      status: open
+      status: resolved
+      resolved_by: commit c801cc2a44da; test TestWithRunArgs; c801cc2; e418cf0; independent metis verify --post --slice phase-2-ws-2.6 --force passed
       cycle: 1
       file: internal/core/injection.go
+      commit: c801cc2a44dada261da40ff0727985b5deb0aa06
+      evidence: test TestWithRunArgs
