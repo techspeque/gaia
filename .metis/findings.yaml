@@ -480,3 +480,12 @@ findings:
       file: internal/node/sessionapi.go
       commit: 93063bab10cb3098ec5d152706e85e563557dada
       evidence: test TestLocalSessionsAPIKeyDuplicateHold
+    - id: f-042
+      date: "2026-11-29"
+      slice: phase-2-ws-2.9
+      severity: P2
+      category: behavior
+      finding: 'internal/proxy/usage.go:346 — A malformed SSE usage event is ignored without invalidating capture, so a later message_stop or [DONE] marks stale counts complete. Reproduced through the proxy with message_start(input=10, output=1), malformed message_delta, then message_stop: one event records 10/1 rather than NULL counts, violating the brief’s malformed-body rule. Preserve malformed-parse failure through completion and record unknown counts while forwarding bytes unchanged; add a regression covering malformed usage followed by a completion marker.'
+      status: open
+      cycle: 1
+      file: internal/proxy/usage.go
