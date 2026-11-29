@@ -531,6 +531,9 @@ findings:
       severity: P2
       category: correctness
       finding: cmd/gaia/daemon_test.go:140 — loggedLine delegates to logged, which accepts the unterminated final fragment of the stderr buffer. If a pipe copy ends after the host started message field but before the closing JSON brace, waitLog returns that fragment and startedField cannot parse it, so tailnet_test.go:208 and release_test.go:259 still fail with a missing tailnet address. Require a complete log record before satisfying these startup waits (for example a newline-terminated matching line), and cover a startup record delivered in two writes with the first containing the message field.
-      status: open
+      status: resolved
+      resolved_by: commit b7078cf28cbf; test TestWaitLogWaitsForCompleteRecord; b7078cf
       cycle: 1
       file: cmd/gaia/daemon_test.go
+      commit: b7078cf28cbfbb335f1f4ee8e2bb171c5b512694
+      evidence: test TestWaitLogWaitsForCompleteRecord
