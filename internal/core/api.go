@@ -28,6 +28,12 @@ const VersionPath = APIPrefix + "/version"
 // reveals nothing about the machine.
 const HealthzPath = "/healthz"
 
+// ProxyPrefix is where the host serves the API-key proxy, on its tailnet
+// listener only and outside /api/v1: a request is ProxyPrefix, a
+// provider's route, then the provider's own path, such as
+// /proxy/anthropic/v1/messages (ADR-0005).
+const ProxyPrefix = "/proxy"
+
 // HealthResponse is the body of GET /healthz. Status is always "ok".
 type HealthResponse struct {
 	Status string `json:"status"`

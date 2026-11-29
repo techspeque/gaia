@@ -183,4 +183,29 @@ None.
 
 ## Report
 
-Filled at implementation.
+- Added: `internal/proxy/token.go` (`NewToken`, `WellFormed`,
+  `HashToken`, `TokenPrefix`); `internal/proxy/proxy.go` (`Route`,
+  `Routes`, `DefaultRoutes`, `Authorizer`, `Options`, `New`, path check,
+  token extraction, header swap on `httputil.ReverseProxy`);
+  `internal/store/session_token.go` (`SessionToken`, `TokenGrant`,
+  `CreateSessionToken`, `SessionTokenByHash`, `RevokeSessionTokens`);
+  `internal/host/proxy.go` (`Authorize`, `proxyCaller`, `LocalProxy`,
+  `issueSessionToken`); `core.ProxyPrefix`.
+- Changed: `store.SetSessionExit` and `store.EndLoan` revoke the session's
+  tokens in their transaction; `store.DeleteCredential` revokes the
+  credential's; `store.DeleteProfile` (now a transaction) revokes those of
+  sessions started with the profile's name. `host.Options.ProxyRoutes`,
+  `ProxyTransport`; `TailnetHandler` serves `/proxy/…` after the WhoIs
+  and allowlist check; `StartSession` issues a token for an API-key loan
+  before the node is asked (`startSession` returns it; delivery is 2.8).
+- Tests: `internal/proxy/proxy_test.go`, `token_test.go`,
+  `internal/store/session_token_test.go`, `internal/host/proxy_test.go`
+  as in the test plan.
+- Checks: `go test -race -count=2 -tags ts_omit_peerapiserver
+  ./internal/proxy/ ./internal/store/ ./internal/host/` passes.
+- Decisions: the store revokes on credential and profile removal with
+  `time.Now()` inside the call, so the callers in `internal/host/creds.go`
+  and `profiles.go` (not owned) are unchanged. The session-row-count check
+  for a subscription start was dropped from the host test (no store reader
+  for it); the store test covers the hash-only column and the host test
+  that no token is issued.

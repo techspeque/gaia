@@ -194,8 +194,28 @@ func (s *Server) GetSession(ctx context.Context, id core.SessionID) (core.Sessio
 // argv and no default) with no session recorded. A repository URL the node
 // would refuse, such as one carrying a credential, is
 // core.CodeInvalidArgument with reason usage and no session recorded, so
-// the URL is never stored or listed.
+// the URL is never stored or listed. A session lent an API key is issued
+// a session token before its node is asked (issueSessionToken).
 func (s *Server) StartSession(ctx context.Context, req core.StartSessionRequest) (core.Session, error) {
+	// The token reaches the session's node in its start request from plan
+	// §2.8 on; until then it is only recorded.
+	sess, _, err := s.startSession(ctx, req)
+	return sess, err
+}
+
+// startSession is StartSession, also returning the session token issued,
+// empty for a session lent no API key.
+func (s *Server) startSession(ctx context.Context, req core.StartSessionRequest) (core.Session, core.Secret, error) {
+	var tok core.Secret
+	sess, err := s.start(ctx, req, &tok)
+	if err != nil {
+		return core.Session{}, core.Secret{}, err
+	}
+	return sess, tok, nil
+}
+
+// start is StartSession; it sets *tok to the session token it issues.
+func (s *Server) start(ctx context.Context, req core.StartSessionRequest, tok *core.Secret) (core.Session, error) {
 	if err := req.Validate(); err != nil {
 		return core.Session{}, err
 	}
@@ -260,6 +280,12 @@ func (s *Server) StartSession(ctx context.Context, req core.StartSessionRequest)
 			// with it.
 			s.endFailed(context.WithoutCancel(ctx), id)
 			s.log.Warn("a profile session was refused after its loan", "id", id.String(), "profile", req.Profile, "err", err)
+			return core.Session{}, err
+		}
+		if *tok, err = s.issueSessionToken(ctx, id, lent); err != nil {
+			// As above; a token already stored is revoked with the end.
+			s.endFailed(context.WithoutCancel(ctx), id)
+			s.log.Warn("issuing a session token failed", "id", id.String(), "profile", req.Profile, "err", err)
 			return core.Session{}, err
 		}
 	}

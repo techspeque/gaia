@@ -143,7 +143,8 @@ func (s *Store) UpdateCredential(ctx context.Context, c Credential) error {
 // DeleteCredential removes the credential with id. A credential a
 // profile's pool names is not removed: that is a core.CodeConflict error
 // naming the profiles, and nothing changes. A missing credential is
-// core.CodeNotFound.
+// core.CodeNotFound. Every session token for the credential is revoked
+// with it, at the time of the call.
 func (s *Store) DeleteCredential(ctx context.Context, id core.CredentialID) error {
 	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
@@ -164,6 +165,9 @@ func (s *Store) DeleteCredential(ctx context.Context, id core.CredentialID) erro
 	}
 	if len(profiles) > 0 {
 		return credentialInPool(name, profiles)
+	}
+	if err := revokeCredentialTokens(ctx, tx, id, time.Now().UTC()); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM credentials WHERE id = ?`, id.String()); err != nil {
 		if isForeignKeyViolation(err) { // a pool entry written since the check

@@ -125,7 +125,8 @@ func (s *Store) UpdateSessionState(ctx context.Context, id core.SessionID, to co
 
 // SetSessionExit records the end of the session with id: its terminal
 // state, end time and exit code, and the end of the credential loan it
-// holds if any (EndLoan), in one write. A move the state table
+// holds if any (EndLoan) with the revocation of its session tokens, in one
+// write. A move the state table
 // forbids is a core.CodeConflict error and changes nothing; a missing
 // session is core.CodeNotFound.
 func (s *Store) SetSessionExit(ctx context.Context, id core.SessionID, e SessionExit) error {
@@ -146,7 +147,13 @@ func (s *Store) SetSessionExit(ctx context.Context, id core.SessionID, e Session
 		func(from core.SessionState) []any {
 			return []any{string(e.State), e.EndedAt.UnixNano(), code, id.String(), string(from)}
 		},
-		func(tx *sql.Tx) error { _, err := endLoan(ctx, tx, id, e.EndedAt); return err })
+		func(tx *sql.Tx) error {
+			if err := revokeSessionTokens(ctx, tx, id, e.EndedAt); err != nil {
+				return err
+			}
+			_, err := endLoan(ctx, tx, id, e.EndedAt)
+			return err
+		})
 }
 
 // SetSessionSync moves the sync of the session with id to to, in any

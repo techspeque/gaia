@@ -89,13 +89,17 @@ func (s *Store) CreateSessionWithLoan(ctx context.Context, sess Session, candida
 
 // EndLoan ends the loan the session with id holds, at at (or at its start,
 // if at is earlier), and reports whether one was held. A session with no
-// loan, or whose loan has ended, changes nothing.
+// loan, or whose loan has ended, changes nothing. The session's tokens
+// are revoked with it: it no longer holds the credential they are for.
 func (s *Store) EndLoan(ctx context.Context, id core.SessionID, at time.Time) (bool, error) {
 	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
+	if err := revokeSessionTokens(ctx, tx, id, at); err != nil {
+		return false, err
+	}
 	ended, err := endLoan(ctx, tx, id, at)
 	if err != nil {
 		return false, err

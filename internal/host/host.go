@@ -28,6 +28,7 @@ import (
 	"github.com/techspeque/gaia/internal/core"
 	"github.com/techspeque/gaia/internal/creds"
 	gnet "github.com/techspeque/gaia/internal/net"
+	"github.com/techspeque/gaia/internal/proxy"
 	"github.com/techspeque/gaia/internal/store"
 )
 
@@ -80,6 +81,11 @@ type Options struct {
 	// LendWait is how long a profile start that asked to wait waits for a
 	// free credential of its pool. Default: DefaultLendWait.
 	LendWait time.Duration
+	// ProxyRoutes are the API-key proxy's provider rows. Default:
+	// proxy.DefaultRoutes().
+	ProxyRoutes []proxy.Route
+	// ProxyTransport reaches the proxy's upstreams. Default: the proxy's.
+	ProxyTransport http.RoundTripper
 }
 
 // Server is the host's registry and API.
@@ -92,6 +98,8 @@ type Server struct {
 	// loanMu guards loanCh, closed when a loan ends to wake waiting starts.
 	loanMu sync.Mutex
 	loanCh chan struct{}
+	// proxy is the API-key proxy, served under core.ProxyPrefix.
+	proxy *proxy.Proxy
 }
 
 // New returns a Server over st.
@@ -114,7 +122,15 @@ func New(st *store.Store, opts Options) *Server {
 	if opts.LendWait <= 0 {
 		opts.LendWait = DefaultLendWait
 	}
-	return &Server{st: st, opts: opts, log: opts.Logger}
+	if opts.ProxyRoutes == nil {
+		opts.ProxyRoutes = proxy.DefaultRoutes()
+	}
+	s := &Server{st: st, opts: opts, log: opts.Logger}
+	s.proxy = proxy.New(proxy.Options{
+		Prefix: core.ProxyPrefix, Routes: opts.ProxyRoutes, Auth: s, Transport: opts.ProxyTransport,
+		Logger: opts.Logger, Registrar: opts.Registrar,
+	})
+	return s
 }
 
 // HeartbeatInterval returns the interval nodes are expected to heartbeat at.
@@ -174,11 +190,19 @@ type WhoIser interface {
 }
 
 // TailnetHandler returns the API handler for the tailnet: the /api/v1
-// routes, without /healthz, behind a WhoIs check. A peer that WhoIs cannot
+// routes, without /healthz, and the API-key proxy under core.ProxyPrefix,
+// behind a WhoIs check. A peer that WhoIs cannot
 // name or that Options.Allowlist does not admit gets 403 with code
 // forbidden and a generic message, before any routing, and a warn log line.
 func (s *Server) TailnetHandler(w WhoIser) http.Handler {
-	api := s.routes(false)
+	mux := s.routes(false)
+	api := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, core.ProxyPrefix+"/") {
+			s.proxy.ServeHTTP(rw, r)
+			return
+		}
+		mux.ServeHTTP(rw, r)
+	})
 	return s.logRequests(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		peer, err := w.WhoIs(r.Context(), r.RemoteAddr)
 		switch {

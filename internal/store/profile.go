@@ -184,18 +184,29 @@ func (s *Store) UpdateProfile(ctx context.Context, p Profile) error {
 }
 
 // DeleteProfile removes the profile with id and its pool. A missing
-// profile is core.CodeNotFound.
+// profile is core.CodeNotFound. Every session token of a session started
+// with the profile's name is revoked with it, at the time of the call.
 func (s *Store) DeleteProfile(ctx context.Context, id core.ProfileID) error {
-	res, err := s.w.ExecContext(ctx, `DELETE FROM profiles WHERE id = ?`, id.String())
+	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	if n, err := res.RowsAffected(); err != nil {
-		return err
-	} else if n == 0 {
+	defer tx.Rollback()
+	var name string
+	err = tx.QueryRowContext(ctx, `SELECT name FROM profiles WHERE id = ?`, id.String()).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
 		return profileNotFound("id", id.String())
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	if err := revokeProfileTokens(ctx, tx, name, time.Now().UTC()); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM profiles WHERE id = ?`, id.String()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // encodeProfile checks p's own fields and encodes its argv and env.
