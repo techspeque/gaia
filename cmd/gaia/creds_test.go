@@ -333,7 +333,7 @@ func TestCredsFromNodeEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ns := &http.Server{Handler: node.Handler(node.RegisterSecrets(nodeRed, node.Forwarder(u, http.DefaultTransport, "gaia-host", nil, nlog)))}
+	ns := &http.Server{Handler: node.Handler(node.RegisterSecrets(nodeRed, node.SocketForwarder(u, http.DefaultTransport, "gaia-host", nil, nlog)))}
 	go func() { _ = ns.Serve(l) }()
 	t.Cleanup(func() { _ = ns.Close() })
 

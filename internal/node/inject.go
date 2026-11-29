@@ -23,9 +23,13 @@ import (
 // lent secret, when p carries one; or, for a profile whose secret goes in a
 // private directory (p.StoreDir), the injection's store-directory
 // variables pointed into loginDir, and no secret in the environment.
+// For a profile lent an API key (p.Provider), the injection's base-URL
+// variable names the provider's route on the forwarder at fwdBase, its
+// store-directory variables, if any, point into clientDir
+// (apiKeyClientDirs), and the variable holds the session token.
 // The values to redact from the scrollback are also returned: the secret
 // in a variable, or the strings of a directory login (core.SecretStrings).
-func profileEnv(base []string, p *core.NodeProfile, clientDir, loginDir string) (env, secrets []string) {
+func profileEnv(base []string, p *core.NodeProfile, clientDir, loginDir, fwdBase string) (env, secrets []string) {
 	env = make([]string, 0, len(base)+len(p.Env)+2)
 	for _, kv := range base {
 		name, _, _ := strings.Cut(kv, "=")
@@ -48,6 +52,14 @@ func profileEnv(base []string, p *core.NodeProfile, clientDir, loginDir string) 
 	if p.ConfigDirVar != "" {
 		env = append(env, p.ConfigDirVar+"="+clientDir)
 	}
+	if p.Provider != "" {
+		in, ok := core.LookupAPIKeyInjection(p.Surface, p.Provider)
+		prov, known := core.LookupProvider(p.Provider)
+		if ok && known {
+			env = append(env, in.BaseURLVar+"="+in.BaseURL(fwdBase+prov.Route))
+			env = loginEnv(env, in, clientDir)
+		}
+	}
 	if p.SecretVar != "" && !p.Secret.Empty() {
 		v := p.Secret.Secret().Reveal()
 		env = append(env, p.SecretVar+"="+v)
@@ -60,6 +72,17 @@ func profileEnv(base []string, p *core.NodeProfile, clientDir, loginDir string) 
 		secrets = core.SecretStrings(p.Secret.Secret().Reveal())
 	}
 	return env, secrets
+}
+
+// apiKeyClientDirs are the subdirectories of an API-key session's private
+// client directory its injection's store-directory variables name
+// (core.StoreDirName), created empty for the session.
+func apiKeyClientDirs(in core.Injection) []string {
+	out := make([]string, 0, len(in.StoreDirVars))
+	for _, v := range in.StoreDirVars {
+		out = append(out, core.StoreDirName(v))
+	}
+	return out
 }
 
 // clientTimeout bounds one run of a client's import or export. A variable

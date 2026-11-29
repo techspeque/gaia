@@ -28,13 +28,19 @@
 //	spawn          start a grandchild that ignores SIGTERM and sleeps an hour, in
 //	               this process group, and write "grandchild=PID"
 //	kill:SIG       send signal SIG (e.g. KILL) to itself
+//	call:BASEVAR:KEYVAR:PATH
+//	               POST "{}" to $BASEVAR followed by PATH with "Authorization: Bearer
+//	               $KEYVAR" and write "call=STATUS BODY" on one line (newlines in
+//	               the answer's body as spaces), or "call=error" when no answer came
 //	exit:N         exit with code N
 //
 // "\n" in TEXT is a newline. With no exit step it exits 0.
 //
 // Run under the base name "claude", "-p TEXT" is the steps "login" and
 // "env:CLAUDE_CODE_OAUTH_TOKEN", as a headless Claude Code would
-// authenticate; TEXT is ignored.
+// authenticate, and, with ANTHROPIC_BASE_URL set, the step
+// "call:ANTHROPIC_BASE_URL:ANTHROPIC_AUTH_TOKEN:/v1/messages", the model
+// request it would make; TEXT is ignored.
 //
 // Run under the base name "opencode" it keeps a login as opencode would,
 // in the file $XDG_DATA_HOME/opencode/auth.json, or
@@ -62,6 +68,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -190,6 +197,8 @@ func main() {
 			_ = syscall.Kill(os.Getpid(), sig)
 			time.Sleep(10 * time.Second)
 			fail("kill: still alive after SIG%s", arg)
+		case "call":
+			call(arg)
 		case "exit":
 			os.Exit(atoi(arg))
 		default:
@@ -205,6 +214,9 @@ func claudeArgs(args []string) []string {
 	for i := 0; i < len(args); i++ {
 		if args[i] == "-p" {
 			outArgs = append(outArgs, "login", "env:CLAUDE_CODE_OAUTH_TOKEN")
+			if _, ok := os.LookupEnv("ANTHROPIC_BASE_URL"); ok {
+				outArgs = append(outArgs, "call:ANTHROPIC_BASE_URL:ANTHROPIC_AUTH_TOKEN:/v1/messages")
+			}
 			i++ // TEXT
 			continue
 		}
@@ -293,6 +305,29 @@ func ocLogin() {
 	if os.Getenv("GAIA_FAKE_REWRITE") == "1" {
 		writeLogin(append(b, "-r"...))
 	}
+}
+
+// call makes the request of the step call:BASEVAR:KEYVAR:PATH.
+func call(arg string) {
+	parts := strings.SplitN(arg, ":", 3)
+	if len(parts) != 3 {
+		fail("call: want BASEVAR:KEYVAR:PATH, got %q", arg)
+	}
+	req, err := http.NewRequest(http.MethodPost, os.Getenv(parts[0])+parts[2], strings.NewReader("{}"))
+	if err != nil {
+		fail("call: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+os.Getenv(parts[1]))
+	res, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		out("call=error\n")
+		return
+	}
+	b, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+	_ = res.Body.Close()
+	body := strings.TrimSpace(strings.ReplaceAll(string(b), "\n", " "))
+	out(fmt.Sprintf("call=%d %s\n", res.StatusCode, body))
 }
 
 // login is the login Claude Code would use (docs/agents.md): the token

@@ -275,7 +275,7 @@ func Handler(forward http.Handler) http.Handler {
 	return mux
 }
 
-// Forwarder passes requests to the host at base unchanged, over transport.
+// SocketForwarder passes requests to the host at base unchanged, over transport.
 // When the host cannot be reached the answer is 503 with code unavailable
 // and a message naming hostName.
 //
@@ -284,7 +284,7 @@ func Handler(forward http.Handler) http.Handler {
 // host's response headers, and a failure says that the node is
 // re-establishing its connection, at what stage and for how long. A nil
 // link is always ready.
-func Forwarder(base *url.URL, transport http.RoundTripper, hostName string, link *Link, log *slog.Logger) http.Handler {
+func SocketForwarder(base *url.URL, transport http.RoundTripper, hostName string, link *Link, log *slog.Logger) http.Handler {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
@@ -337,7 +337,7 @@ func (e *recoveringError) message(host string, now time.Time) string {
 }
 
 // recoveringTransport bounds the wait for response headers while link is
-// not ready; see Forwarder.
+// not ready; see SocketForwarder.
 type recoveringTransport struct {
 	rt   http.RoundTripper
 	link *Link

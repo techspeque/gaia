@@ -7,13 +7,20 @@ import (
 
 // APIVersion is the host HTTP API version this binary speaks. It changes
 // only on a breaking change to the API. Version 2 adds the profile, and
-// its lent secret, to a node's start request.
-const APIVersion = 2
+// its lent secret, to a node's start request; version 3 adds an API-key
+// session's provider and session token, served by the node's forwarder.
+const APIVersion = 3
 
 // CredentialsAPIVersion is the oldest node API version that takes a
 // profile in a start request. The host starts a profile session only on a
 // node registered at it or later.
 const CredentialsAPIVersion = 2
+
+// ForwarderAPIVersion is the oldest node API version that runs an API-key
+// session: it takes the session token and the provider (NodeProfile) and
+// serves the session through its 127.0.0.1 forwarder. The host starts an
+// API-key session only on a node registered at it or later.
+const ForwarderAPIVersion = 3
 
 // APIPrefix is the path prefix of every host API route.
 const APIPrefix = "/api/v1"

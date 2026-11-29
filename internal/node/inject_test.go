@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,7 +37,7 @@ func TestProfileEnv(t *testing.T) {
 		"CLAUDE_CONFIG_DIR=/home/u/.claude-other", "Claude_Config_Dir=/x", "AWS_BEARER_TOKEN_BEDROCK=b",
 		"NOEQUALS",
 	}
-	env, secrets := profileEnv(base, subscriptionProfile(), "/state/s/ID/client", "/state/s/ID/login")
+	env, secrets := profileEnv(base, subscriptionProfile(), "/state/s/ID/client", "/state/s/ID/login", "")
 	want := []string{
 		"PATH=/usr/bin", "HOME=/home/u", "NOEQUALS",
 		"ANTHROPIC_MODEL=opus", "TERM=dumb",
@@ -63,9 +64,53 @@ func TestProfileEnv(t *testing.T) {
 
 func TestProfileEnvNoSecret(t *testing.T) {
 	p := &core.NodeProfile{Surface: core.SurfaceClaudeCode, Client: "claude"}
-	env, secrets := profileEnv([]string{"PATH=/bin", "ANTHROPIC_API_KEY=k", "CLAUDE_CONFIG_DIR=/c"}, p, "/d", "/l")
+	env, secrets := profileEnv([]string{"PATH=/bin", "ANTHROPIC_API_KEY=k", "CLAUDE_CONFIG_DIR=/c"}, p, "/d", "/l", "")
 	if !slices.Equal(env, []string{"PATH=/bin"}) || secrets != nil {
 		t.Errorf("env %q secrets %d", env, len(secrets))
+	}
+}
+
+const injectSessionToken = "gst_inject-session-token-0123456789"
+
+// An API-key profile's environment: the forwarder's route as the base URL,
+// the session token in the row's variable, a private configuration
+// directory, and nothing the node holds of any provider.
+func TestProfileEnvAPIKey(t *testing.T) {
+	base := []string{
+		"PATH=/usr/bin", "HOME=/home/u",
+		"ANTHROPIC_API_KEY=node-key", "ANTHROPIC_AUTH_TOKEN=node-token", "ANTHROPIC_BASE_URL=http://node",
+		"OPENAI_API_KEY=node-openai", "OPENAI_BASE_URL=http://node", "OPENCODE_CONFIG_CONTENT={}",
+		"CLAUDE_CONFIG_DIR=/home/u/.claude", "XDG_DATA_HOME=/home/u/.data",
+	}
+	claude := &core.NodeProfile{Surface: core.SurfaceClaudeCode, Client: "claude", Provider: "anthropic",
+		SecretVar: "ANTHROPIC_AUTH_TOKEN", ConfigDirVar: "CLAUDE_CONFIG_DIR",
+		Secret: core.NewSecretPayload(core.NewSecret(injectSessionToken))}
+	env, secrets := profileEnv(base, claude, "/c", "/l", "http://127.0.0.1:4242")
+	want := []string{"PATH=/usr/bin", "HOME=/home/u", "CLAUDE_CONFIG_DIR=/c",
+		"ANTHROPIC_BASE_URL=http://127.0.0.1:4242/anthropic", "ANTHROPIC_AUTH_TOKEN=" + injectSessionToken}
+	if !slices.Equal(env, want) {
+		t.Errorf("claude env\n got %q\nwant %q", env, want)
+	}
+	if !slices.Equal(secrets, []string{injectSessionToken}) {
+		t.Errorf("secrets %d, want the token alone", len(secrets))
+	}
+
+	oc := &core.NodeProfile{Surface: core.SurfaceOpencode, Client: "opencode", Provider: "openai",
+		SecretVar: "OPENAI_API_KEY", Secret: core.NewSecretPayload(core.NewSecret(injectSessionToken))}
+	env, secrets = profileEnv(base, oc, "/c", "/l", "http://127.0.0.1:4242")
+	want = []string{"PATH=/usr/bin", "HOME=/home/u",
+		`OPENCODE_CONFIG_CONTENT={"provider":{"openai":{"options":{"baseURL":"http://127.0.0.1:4242/openai/v1"}}}}`,
+		"XDG_DATA_HOME=/c/data", "XDG_CONFIG_HOME=/c/config", "XDG_STATE_HOME=/c/state", "XDG_CACHE_HOME=/c/cache",
+		"OPENAI_API_KEY=" + injectSessionToken}
+	if !slices.Equal(env, want) {
+		t.Errorf("opencode env\n got %q\nwant %q", env, want)
+	}
+	if !slices.Equal(secrets, []string{injectSessionToken}) {
+		t.Errorf("secrets %d, want the token alone", len(secrets))
+	}
+	in, _ := core.LookupAPIKeyInjection(core.SurfaceOpencode, "openai")
+	if got := apiKeyClientDirs(in); !slices.Equal(got, []string{"data", "config", "state", "cache"}) {
+		t.Errorf("client dirs %q", got)
 	}
 }
 
@@ -238,7 +283,7 @@ func plantOpencodeLogin(t *testing.T, home string) string {
 func TestProfileEnvStoreDir(t *testing.T) {
 	base := []string{"PATH=/usr/bin", "HOME=/home/u", "XDG_DATA_HOME=/home/u/.data", "xdg_config_home=/x",
 		"XDG_RUNTIME_DIR=/run/user/1", "OPENAI_API_KEY=k", "OPENAI_BASE_URL=http://node"}
-	env, secrets := profileEnv(base, opencodeProfile(map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"}), "/c", "/l")
+	env, secrets := profileEnv(base, opencodeProfile(map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"}), "/c", "/l", "")
 	want := []string{"PATH=/usr/bin", "HOME=/home/u", "XDG_RUNTIME_DIR=/run/user/1", "OPENCODE_DISABLE_AUTOUPDATE=1",
 		"XDG_DATA_HOME=/l/data", "XDG_CONFIG_HOME=/l/config", "XDG_STATE_HOME=/l/state", "XDG_CACHE_HOME=/l/cache"}
 	if !slices.Equal(env, want) {
@@ -387,5 +432,165 @@ func TestLocalSessionsOpencodeImportFails(t *testing.T) {
 	})
 	if !errors.As(err, &ce) || ce.Details[core.DetailReason] != "profile_rejected" || ce.Details[core.DetailSessionState] != "" {
 		t.Errorf("client not found: %v", err)
+	}
+}
+
+// apiKeyProfile is an API-key start's profile for surface and provider,
+// with the session token.
+func apiKeyProfile(surface core.SurfaceName, provider string) *core.NodeProfile {
+	in, _ := core.LookupAPIKeyInjection(surface, provider)
+	s, _ := core.LookupSurface(surface)
+	return &core.NodeProfile{Surface: surface, Client: s.Client, Provider: provider,
+		SecretVar: in.SecretVar, ConfigDirVar: in.ConfigDirVar,
+		Secret: core.NewSecretPayload(core.NewSecret(injectSessionToken))}
+}
+
+// An API-key start runs claude with the forwarder's route as its base URL
+// and the session token, never a provider variable of the node; its model
+// request reaches the forwarder's upstream under the proxy prefix with the
+// token; the record notes api_key and holds no token; the end releases the
+// forwarder, which then has no listener.
+func TestLocalSessionsAPIKeyStart(t *testing.T) {
+	root := newRoot(t)
+	up := &recordingUpstream{}
+	f := &Forwarder{Dir: t.TempDir(), Upstream: up}
+	t.Cleanup(f.Close)
+	cfg := baseConfig(root, nil)
+	cfg.APIKeys = f
+	m := openManager(t, cfg)
+	reg := &recordingRegistrar{m: m}
+	l := &LocalSessions{Manager: m, WorkDir: t.TempDir(), Registrar: reg, Forwarder: f, Env: func() []string {
+		return []string{"PATH=" + os.Getenv("PATH"), "ANTHROPIC_API_KEY=node-key", "ANTHROPIC_BASE_URL=http://node",
+			"ANTHROPIC_AUTH_TOKEN=node-token"}
+	}}
+	id := newID(t)
+	ns, err := l.StartSession(ctxT(t), core.NodeStartRequest{
+		ID: id, Mode: core.SessionHeadless, Profile: apiKeyProfile(core.SurfaceClaudeCode, "anthropic"),
+		Argv: []string{claudeAgent(t), "-p", "say ok", "env:ANTHROPIC_BASE_URL", "env:ANTHROPIC_AUTH_TOKEN",
+			"env:ANTHROPIC_API_KEY", "env:CLAUDE_CONFIG_DIR", "stat:" + m.ClientDir(id), "sleep:300ms"},
+	})
+	if err != nil || ns.State != core.SessionRunning {
+		t.Fatalf("start: %+v %v", ns, err)
+	}
+	addr := f.Addr()
+	if addr == nil {
+		t.Fatal("no forwarder listener while the session runs")
+	}
+	if rec, err := readRecord(m.dir(id)); err != nil || !rec.APIKey {
+		t.Errorf("record %+v (%v), want api_key", rec, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(m.dir(id), recordFile)); err != nil || strings.Contains(string(b), injectSessionToken) {
+		t.Errorf("record holds the token (%v)", err)
+	}
+	waitState(t, m, id, core.SessionExited)
+	out := scrollbackOf(t, m, id)
+	base := "http://" + addr.String() + "/anthropic"
+	for _, want := range []string{
+		"call=200 ok\n", "ANTHROPIC_BASE_URL=" + base + "\n", "ANTHROPIC_AUTH_TOKEN=" + core.Redacted + "\n",
+		"ANTHROPIC_API_KEY unset\n", "CLAUDE_CODE_OAUTH_TOKEN unset\n", "CLAUDE_CONFIG_DIR=" + m.ClientDir(id) + "\n",
+		m.ClientDir(id) + " mode=700 entries=0\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, injectSessionToken) || strings.Contains(out, "node-token") || strings.Contains(out, "node-key") {
+		t.Errorf("output:\n%s", out)
+	}
+	got := up.all()
+	if len(got) != 1 || got[0].path != core.ProxyPrefix+"/anthropic/v1/messages" ||
+		got[0].header.Get("Authorization") != "Bearer "+injectSessionToken {
+		t.Errorf("upstream saw %+v", got)
+	}
+	waitFor(t, "the forwarder to close", func() bool { return f.Addr() == nil })
+	if got := reg.values(); !slices.Equal(got, []string{injectSessionToken}) || reg.sessions != 0 {
+		t.Errorf("registered %d values with %d sessions recorded first", len(got), reg.sessions)
+	}
+	noTokenUnder(t, root, injectSessionToken)
+}
+
+// An opencode API-key start: its four XDG directories empty in the
+// private client directory, the forwarder's openai route in
+// OPENCODE_CONFIG_CONTENT, the token in OPENAI_API_KEY, --standalone added,
+// and no login, the node's included.
+func TestLocalSessionsAPIKeyOpencode(t *testing.T) {
+	f := &Forwarder{Dir: t.TempDir(), Upstream: &recordingUpstream{}}
+	t.Cleanup(f.Close)
+	cfg := baseConfig(newRoot(t), nil)
+	cfg.APIKeys = f
+	m := openManager(t, cfg)
+	home := t.TempDir()
+	plantOpencodeLogin(t, home)
+	l := &LocalSessions{Manager: m, WorkDir: t.TempDir(), Forwarder: f, Env: func() []string {
+		return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "OPENAI_API_KEY=node-key", "OPENCODE_CONFIG_CONTENT={}"}
+	}}
+	id := newID(t)
+	dir := m.ClientDir(id)
+	if _, err := l.StartSession(ctxT(t), core.NodeStartRequest{
+		ID: id, Mode: core.SessionHeadless, Profile: apiKeyProfile(core.SurfaceOpencode, "openai"),
+		Argv: []string{fakeOpencode, "run", "say ok", "env:OPENCODE_CONFIG_CONTENT", "env:OPENAI_API_KEY",
+			"stat:$XDG_DATA_HOME", "stat:$XDG_CONFIG_HOME", "stat:$XDG_STATE_HOME", "stat:$XDG_CACHE_HOME"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	info := waitState(t, m, id, core.SessionExited)
+	out := scrollbackOf(t, m, id)
+	for _, want := range []string{
+		"login=none\n", "OPENAI_API_KEY=" + core.Redacted + "\n",
+		`OPENCODE_CONFIG_CONTENT={"provider":{"openai":{"options":{"baseURL":"http://127.0.0.1:`, `/openai/v1"}}}}` + "\n",
+		filepath.Join(dir, "data") + " mode=700 entries=0\n", filepath.Join(dir, "config") + " mode=700 entries=0\n",
+		filepath.Join(dir, "state") + " mode=700 entries=0\n", filepath.Join(dir, "cache") + " mode=700 entries=0\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "node-key") || strings.Contains(out, injectSessionToken) {
+		t.Errorf("output:\n%s", out)
+	}
+	if !slices.Equal(info.Argv[:3], []string{fakeOpencode, "run", "--standalone"}) {
+		t.Errorf("argv %q", info.Argv)
+	}
+	waitFor(t, "the forwarder to close", func() bool { return f.Addr() == nil })
+}
+
+// A forwarder that cannot bind refuses the start with reason start_failed
+// and the reason, and records nothing; a node with no forwarder refuses it
+// too; a subscription start never touches the forwarder.
+func TestLocalSessionsAPIKeyHoldFails(t *testing.T) {
+	f := &Forwarder{Dir: t.TempDir(), Upstream: &recordingUpstream{}, Listen: func(string, string) (net.Listener, error) {
+		return nil, errors.New("address already in use")
+	}}
+	cfg := baseConfig(newRoot(t), nil)
+	cfg.APIKeys = f
+	m := openManager(t, cfg)
+	l := &LocalSessions{Manager: m, WorkDir: t.TempDir(), Forwarder: f, Env: func() []string { return []string{"PATH=" + os.Getenv("PATH")} }}
+	claude := claudeAgent(t)
+	for name, ls := range map[string]*LocalSessions{"bind fails": l, "no forwarder": {Manager: m, WorkDir: t.TempDir()}} {
+		_, err := ls.StartSession(ctxT(t), core.NodeStartRequest{
+			ID: newID(t), Mode: core.SessionHeadless, Profile: apiKeyProfile(core.SurfaceClaudeCode, "anthropic"),
+			Argv: []string{claude, "-p", "x"},
+		})
+		var ce *core.Error
+		if !errors.As(err, &ce) || ce.Details[core.DetailReason] != "start_failed" || ce.Details[core.DetailSessionState] != "" {
+			t.Errorf("%s: %v, want start_failed with nothing recorded", name, err)
+			continue
+		}
+		if name == "bind fails" && !strings.Contains(ce.Message, "address already in use") {
+			t.Errorf("%s: the reason is not given: %s", name, ce.Message)
+		}
+	}
+	if n := len(m.List()); n != 0 {
+		t.Errorf("%d sessions recorded", n)
+	}
+	id := newID(t)
+	if _, err := l.StartSession(ctxT(t), core.NodeStartRequest{
+		ID: id, Mode: core.SessionHeadless, Profile: subscriptionProfile(), Argv: []string{claude, "-p", "x"},
+	}); err != nil {
+		t.Fatalf("a subscription start with a broken forwarder: %v", err)
+	}
+	waitState(t, m, id, core.SessionExited)
+	if out := scrollbackOf(t, m, id); !strings.Contains(out, "login=env\n") || strings.Contains(out, "call=") {
+		t.Errorf("subscription output:\n%s", out)
 	}
 }

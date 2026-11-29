@@ -272,7 +272,7 @@ func TestForwarderPassesUpgrade(t *testing.T) {
 	notReady := &Link{}
 	notReady.Set(PhaseRegistering)
 	for _, link := range []*Link{nil, notReady} {
-		fwd := httptest.NewServer(Forwarder(base, http.DefaultTransport, "test-host", link, nil))
+		fwd := httptest.NewServer(SocketForwarder(base, http.DefaultTransport, "test-host", link, nil))
 		term, err := tty.Dial(ctx, http.DefaultClient, fwd.URL+core.NodeSessionTTYPath(id))
 		if err != nil {
 			fwd.Close()

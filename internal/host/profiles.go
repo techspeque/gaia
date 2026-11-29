@@ -206,12 +206,14 @@ func apiProfile(p store.Profile, names map[core.CredentialID]string) core.Profil
 }
 
 // profileStart is a profile start resolved: the argv to run and the pool
-// to lend from, in order.
+// to lend from, in order. apiKey is set for a pool of API keys: the
+// provider whose route its sessions reach (core.LookupAPIKeyInjection).
 type profileStart struct {
 	profile    store.Profile
 	argv       []string
 	candidates []store.LoanCandidate
 	poolNames  []string
+	apiKey     string
 }
 
 // rejected is a profile start refused: reason profile_rejected (exit 92).
@@ -226,8 +228,10 @@ func rejected(code core.ErrorCode, profile, msg string, kv ...string) error {
 // resolveProfile checks a start with req.Profile before anything is
 // recorded: the profile exists, argv (or the profile's default) runs the
 // surface's client, the store is open and every pool credential's secret
-// reads. Each refusal is reason profile_rejected, except a start with no
-// argv for a profile with no default, which is reason usage.
+// reads; a pool of API keys must be of a provider the surface takes a key
+// of (core.LookupAPIKeyInjection). Each refusal is reason
+// profile_rejected, except a start with no argv for a profile with no
+// default, which is reason usage.
 func (s *Server) resolveProfile(ctx context.Context, req core.StartSessionRequest) (profileStart, error) {
 	name := req.Profile
 	p, err := s.st.GetProfileByName(ctx, name)
@@ -271,6 +275,20 @@ func (s *Server) resolveProfile(ctx context.Context, req core.StartSessionReques
 		}
 		rows = append(rows, c)
 	}
+	apiKey := ""
+	for _, c := range rows {
+		if c.Kind != core.KindAPIKey {
+			continue
+		}
+		if _, ok := core.LookupAPIKeyInjection(surface.Name, c.Provider); !ok {
+			// Started without its credential the agent would use whatever
+			// the node has: refused instead.
+			return profileStart{}, rejected(core.CodeInvalidArgument, name,
+				fmt.Sprintf("profile %q cannot start: surface %s takes no API key of provider %s", name, surface.Name, c.Provider),
+				"surface", string(surface.Name), "provider", c.Provider, "credential", c.Name)
+		}
+		apiKey = c.Provider
+	}
 	s.credMu.Lock()
 	b, err := s.openForWrite(ctx)
 	s.credMu.Unlock()
@@ -282,7 +300,7 @@ func (s *Server) resolveProfile(ctx context.Context, req core.StartSessionReques
 		return profileStart{}, rejected(core.CodeUnavailable, name,
 			fmt.Sprintf("profile %q cannot be lent a credential: the credential store does not open: %s", name, errMessage(err)))
 	}
-	out := profileStart{profile: p, argv: argv}
+	out := profileStart{profile: p, argv: argv, apiKey: apiKey}
 	for _, c := range rows {
 		if c.Backend != b.Name() {
 			return profileStart{}, rejected(core.CodeUnavailable, name,
@@ -315,11 +333,12 @@ func (s *Server) resolveProfile(ctx context.Context, req core.StartSessionReques
 // is read from the store (the backend registers it with the redactor
 // before returning it) and goes with the variable of the surface's
 // injection and its configuration-directory variable, or, for a
-// directory-form injection, with StoreDir set; an API-key
-// credential, or a subscription of a surface with no injection, sends no
-// secret. argv0 is checked against the credential's
-// client again just before the secret is read (ADR-0003 rule 1). Every
-// refusal is reason profile_rejected.
+// directory-form injection, with StoreDir set; a subscription of a
+// surface with no injection sends no secret. An API key is never sent:
+// its profile names the provider and the variables of the surface's
+// API-key injection, and start puts the session token in it. argv0 is
+// checked against the credential's client again just before the secret
+// is read (ADR-0003 rule 1). Every refusal is reason profile_rejected.
 func (s *Server) nodeProfile(ctx context.Context, ps profileStart, lent core.CredentialID, argv0 string) (*core.NodeProfile, error) {
 	name := ps.profile.Name
 	surface, ok := core.LookupSurface(ps.profile.Surface)
@@ -332,6 +351,16 @@ func (s *Server) nodeProfile(ctx context.Context, ps profileStart, lent core.Cre
 	if err != nil {
 		return nil, rejected(core.CodeNotFound, name,
 			fmt.Sprintf("the credential lent to profile %q (id %s) cannot be read: %s", name, lent, errMessage(err)))
+	}
+	if c.Kind == core.KindAPIKey {
+		in, ok := core.LookupAPIKeyInjection(surface.Name, c.Provider)
+		if !ok {
+			return nil, rejected(core.CodeInvalidArgument, name,
+				fmt.Sprintf("profile %q cannot start: surface %s takes no API key of provider %s", name, surface.Name, c.Provider),
+				"surface", string(surface.Name), "provider", c.Provider, "credential", c.Name)
+		}
+		out.Provider, out.SecretVar, out.ConfigDirVar = in.Provider, in.SecretVar, in.ConfigDirVar
+		return out, nil
 	}
 	if c.Kind != core.KindSubscription {
 		return out, nil

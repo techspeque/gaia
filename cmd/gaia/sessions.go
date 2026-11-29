@@ -38,23 +38,32 @@ const (
 // is the node's: it names the node's private login directories under the
 // user runtime directory. A login a session returns at its end goes to
 // reporter, which is also the node's node.LoginReturner.
-func openSessions(ctx context.Context, state, name string, reporter node.Reporter, reg core.SecretRegistrar, log *slog.Logger) (*node.Manager, *node.LocalSessions, error) {
+//
+// A session lent an API key reaches upstream, the host's proxy, through
+// the node's 127.0.0.1 forwarder (node.Forwarder), whose port is kept in
+// the state directory: in local-only mode the host's in-process proxy
+// (host.Server.LocalProxyFor), on another machine the host over the
+// tailnet (node.HostUpstream). The caller closes the returned forwarder
+// after the manager.
+func openSessions(ctx context.Context, state, name string, reporter node.Reporter, reg core.SecretRegistrar,
+	upstream http.Handler, log *slog.Logger) (*node.Manager, *node.LocalSessions, *node.Forwarder, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return nil, nil, fmt.Errorf("locating this binary for the session supervisor: %w", err)
+		return nil, nil, nil, fmt.Errorf("locating this binary for the session supervisor: %w", err)
 	}
 	abs, err := filepath.Abs(state)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, nil, fmt.Errorf("no home directory for sessions to start in: %w", err)
+		return nil, nil, nil, fmt.Errorf("no home directory for sessions to start in: %w", err)
 	}
 	ws, err := repo.Open(filepath.Join(abs, workspaceDirName))
 	if err != nil {
-		return nil, nil, fmt.Errorf("opening the node's checkouts: %w", err)
+		return nil, nil, nil, fmt.Errorf("opening the node's checkouts: %w", err)
 	}
+	fwd := &node.Forwarder{Dir: abs, Upstream: upstream, Logger: log}
 	m, err := node.OpenManager(ctx, node.ManagerConfig{
 		Dir:           filepath.Join(abs, sessionsDirName),
 		Supervisor:    []string{exe, "supervise"},
@@ -64,11 +73,13 @@ func openSessions(ctx context.Context, state, name string, reporter node.Reporte
 		Workspace:     ws,
 		Name:          name,
 		Registrar:     reg,
+		APIKeys:       fwd,
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("opening the session manager: %w", err)
+		fwd.Close()
+		return nil, nil, nil, fmt.Errorf("opening the session manager: %w", err)
 	}
-	return m, &node.LocalSessions{Manager: m, WorkDir: home, Env: os.Environ, Registrar: reg}, nil
+	return m, &node.LocalSessions{Manager: m, WorkDir: home, Env: os.Environ, Registrar: reg, Forwarder: fwd}, fwd, nil
 }
 
 // sessionRouter is the host's host.NodeRouter: the host's own node

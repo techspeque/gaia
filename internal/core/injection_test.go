@@ -74,13 +74,75 @@ func TestInjectionRows(t *testing.T) {
 		if in.DirectoryForm() && (len(in.ImportArgv) == 0 || len(in.ExportArgv) == 0) {
 			t.Errorf("%s/%s: a directory form without its import or export", in.Surface, in.Kind)
 		}
+		switch in.Kind {
+		case KindAPIKey:
+			if _, ok := LookupProvider(in.Provider); !ok {
+				t.Errorf("%s/%s: unknown provider %q", in.Surface, in.Kind, in.Provider)
+			}
+			if in.BaseURLVar == "" || strings.Count(in.BaseURLFormat, "%s") != 1 || len(in.ImportArgv)+len(in.ExportArgv) > 0 {
+				t.Errorf("%s/%s/%s: want a base-URL variable, a format with one %%s and no import or export: %+v",
+					in.Surface, in.Kind, in.Provider, in)
+			}
+		default:
+			if in.Provider != "" || in.BaseURLVar != "" || in.BaseURLFormat != "" {
+				t.Errorf("%s/%s: a subscription row with a provider or base URL: %+v", in.Surface, in.Kind, in)
+			}
+		}
+	}
+}
+
+// The API-key rows are those confirmed in docs/agents.md ("API keys
+// through the forwarder").
+func TestLookupAPIKeyInjection(t *testing.T) {
+	xdg := []string{"XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"}
+	for _, c := range []struct {
+		s    SurfaceName
+		p    string
+		want Injection
+		url  string
+	}{
+		{SurfaceClaudeCode, "anthropic", Injection{
+			Surface: SurfaceClaudeCode, Kind: KindAPIKey, Provider: "anthropic",
+			SecretVar: "ANTHROPIC_AUTH_TOKEN", ConfigDirVar: "CLAUDE_CONFIG_DIR",
+			BaseURLVar: "ANTHROPIC_BASE_URL", BaseURLFormat: "%s",
+		}, "http://127.0.0.1:7/anthropic"},
+		{SurfaceOpencode, "openai", Injection{
+			Surface: SurfaceOpencode, Kind: KindAPIKey, Provider: "openai",
+			SecretVar: "OPENAI_API_KEY", BaseURLVar: "OPENCODE_CONFIG_CONTENT",
+			BaseURLFormat: `{"provider":{"openai":{"options":{"baseURL":"%s/v1"}}}}`,
+			StoreDirVars:  xdg, RunArgs: []string{"--standalone"},
+		}, `{"provider":{"openai":{"options":{"baseURL":"http://127.0.0.1:7/openai/v1"}}}}`},
+	} {
+		in, ok := LookupAPIKeyInjection(c.s, c.p)
+		if !ok || !reflect.DeepEqual(in, c.want) {
+			t.Errorf("%s/%s: %+v %v, want %+v", c.s, c.p, in, ok, c.want)
+			continue
+		}
+		if in.DirectoryForm() {
+			t.Errorf("%s/%s is in the directory form", c.s, c.p)
+		}
+		route, _ := LookupProvider(c.p)
+		if got := in.BaseURL("http://127.0.0.1:7" + route.Route); got != c.url {
+			t.Errorf("%s/%s: base URL %s, want %s", c.s, c.p, got, c.url)
+		}
+	}
+	for _, c := range []struct {
+		s SurfaceName
+		p string
+	}{
+		{SurfaceClaudeCode, "openai"}, {SurfaceOpencode, "anthropic"}, {SurfaceClaudeCode, "openrouter"},
+		{SurfaceOpencode, "groq"}, {SurfaceOpencode, "mistral"}, {"nope", "anthropic"}, {SurfaceClaudeCode, ""},
+	} {
+		if in, ok := LookupAPIKeyInjection(c.s, c.p); ok {
+			t.Errorf("%s/%s has a row: %+v", c.s, c.p, in)
+		}
 	}
 }
 
 func TestSessionRemovedEnvVars(t *testing.T) {
 	removed := SessionRemovedEnvVars()
-	want := append(append([]string{}, CredentialEnvVars...), "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "CLAUDE_CONFIG_DIR",
-		"XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME")
+	want := append(append([]string{}, CredentialEnvVars...), "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "OPENCODE_CONFIG_CONTENT",
+		"CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME")
 	for _, v := range want {
 		for _, name := range []string{v, strings.ToLower(v), strings.ToUpper(v[:1]) + strings.ToLower(v[1:])} {
 			if !IsSessionRemovedEnvVar(name) {

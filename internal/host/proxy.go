@@ -30,6 +30,23 @@ func (s *Server) LocalProxy(node core.NodeID) http.Handler {
 	})
 }
 
+// identityKey is the request-context key of the tailnet identity
+// LocalProxyFor serves.
+type identityKey struct{}
+
+// LocalProxyFor returns the proxy for the host's own node, the registered
+// node with tailnet identity ident (node.LocalIdentity), which reaches it
+// in-process (`gaia host --node`): the node is looked up for each request,
+// so the handler can be made before the node registers, and no tailnet
+// code runs. While no node has the identity the proxy refuses the request
+// as it refuses any unregistered caller. Requests are paths under
+// core.ProxyPrefix.
+func (s *Server) LocalProxyFor(ident string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), identityKey{}, ident)))
+	})
+}
+
 // tokenRefused is the one answer for a token that is missing, unknown,
 // revoked or whose session or credential is gone, so a caller learns
 // nothing about which.
@@ -113,18 +130,22 @@ func (s *Server) Authorize(r *http.Request, token core.Secret, provider string) 
 }
 
 // proxyCaller is the node a proxy request comes from: the one LocalProxy
-// serves, or the registered node of the tailnet peer. Anyone else is
-// core.CodeForbidden.
+// or LocalProxyFor serves, or the registered node of the tailnet peer.
+// Anyone else is core.CodeForbidden.
 func (s *Server) proxyCaller(r *http.Request) (core.NodeID, error) {
 	if id, ok := r.Context().Value(callerKey{}).(core.NodeID); ok {
 		return id, nil
 	}
 	forbidden := core.NewError(core.CodeForbidden, "the proxy serves registered nodes only")
-	p, ok := peerFrom(r)
-	if !ok || p.StableID == "" {
+	ident, ok := r.Context().Value(identityKey{}).(string)
+	if !ok {
+		p, isPeer := peerFrom(r)
+		ident, ok = p.StableID, isPeer
+	}
+	if !ok || ident == "" {
 		return core.NodeID{}, forbidden
 	}
-	n, found, err := s.findByIdentity(r.Context(), p.StableID)
+	n, found, err := s.findByIdentity(r.Context(), ident)
 	if err != nil {
 		return core.NodeID{}, err
 	}

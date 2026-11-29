@@ -99,7 +99,7 @@ func TestCLIBehindDaemon(t *testing.T) {
 		t.Errorf("stdout %q, want nothing", out)
 	}
 	msg := oneLine(t, errOut)
-	for _, want := range []string{"older than the daemon", "install gaia 2.0.0", "1.0.0", "API v2"} {
+	for _, want := range []string{"older than the daemon", "install gaia 2.0.0", "1.0.0", "API v" + strconv.Itoa(core.APIVersion)} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("message %q lacks %q", msg, want)
 		}

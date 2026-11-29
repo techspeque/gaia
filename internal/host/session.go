@@ -195,10 +195,12 @@ func (s *Server) GetSession(ctx context.Context, id core.SessionID) (core.Sessio
 // would refuse, such as one carrying a credential, is
 // core.CodeInvalidArgument with reason usage and no session recorded, so
 // the URL is never stored or listed. A session lent an API key is issued
-// a session token before its node is asked (issueSessionToken).
+// a session token before its node is asked (issueSessionToken), and the
+// token goes to the node in its start request; a node older than
+// core.ForwarderAPIVersion is refused with reason version_mismatch, and a
+// pool of keys of a provider the surface takes none of with reason
+// profile_rejected, both before anything is lent or recorded.
 func (s *Server) StartSession(ctx context.Context, req core.StartSessionRequest) (core.Session, error) {
-	// The token reaches the session's node in its start request from plan
-	// §2.8 on; until then it is only recorded.
 	sess, _, err := s.startSession(ctx, req)
 	return sess, err
 }
@@ -253,6 +255,19 @@ func (s *Server) start(ctx context.Context, req core.StartSessionRequest, tok *c
 			},
 		}).WithReason(core.ExitVersionMismatch)
 	}
+	if ps.apiKey != "" && n.APIVersion < core.ForwarderAPIVersion {
+		// Such a node has no forwarder and would drop the token: refused
+		// before anything is lent or recorded.
+		return core.Session{}, (&core.Error{
+			Code: core.CodeVersionMismatch,
+			Message: fmt.Sprintf("node %q speaks API v%d; a session lent an API key needs API v%d or later: install gaia %s on the node and restart `gaia node`",
+				n.Name, n.APIVersion, core.ForwarderAPIVersion, orUnknown(s.opts.Version)),
+			Details: map[string]string{
+				"node": n.Name, "profile": req.Profile,
+				"node_api_version": strconv.Itoa(n.APIVersion), "required_api_version": strconv.Itoa(core.ForwarderAPIVersion),
+			},
+		}).WithReason(core.ExitVersionMismatch)
+	}
 	id, err := newSessionID()
 	if err != nil {
 		return core.Session{}, err
@@ -287,6 +302,10 @@ func (s *Server) start(ctx context.Context, req core.StartSessionRequest, tok *c
 			s.endFailed(context.WithoutCancel(ctx), id)
 			s.log.Warn("issuing a session token failed", "id", id.String(), "profile", req.Profile, "err", err)
 			return core.Session{}, err
+		}
+		if !tok.Empty() {
+			// The token, never the key, goes to the node (OVERVIEW §3.3).
+			nreq.Profile.Secret = core.NewSecretPayload(*tok)
 		}
 	}
 	s.log.Info("session starting", "id", id.String(), "node", n.Name, "mode", string(req.Mode), "branch", req.Branch)

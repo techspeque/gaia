@@ -228,4 +228,23 @@ None.
 
 ## Report
 
-Filled at implementation.
+- Confirmation: recorded in `docs/agents.md` (commit 7f66076, run by hand
+  outside the coder session); every assumption held. Kept as
+  `internal/node/apikey_confirm_test.go`, skipped without the CLI. The
+  coder session did not run either CLI itself.
+- `internal/node/remote.go`'s existing `Forwarder` function (local socket
+  to host) is renamed `SocketForwarder`, so the brief's `Forwarder` type
+  can take the name; its callers and tests follow (all in owned paths).
+- `core.APIVersion` 3 means a default host now registers v2 and v3 nodes
+  only (N and N-1, OVERVIEW §8): the v1 profile test pins its host at v2;
+  `testdata/contract/gaia/api-v1/nodes.json` and the CLI version test
+  follow the new number.
+- `LookupInjection(surface, KindAPIKey)` returns nothing; API-key rows are
+  found only with `LookupAPIKeyInjection`. `DirectoryForm` now also
+  requires no `SecretVar` (the opencode API-key row has store directories
+  and a variable).
+- The forwarder's hold set is driven through `ManagerConfig.APIKeys`
+  (`Rehold` on open for each live API-key record, `Release` at a session's
+  terminal state); `LocalSessions.Forwarder` holds at start and releases
+  only a start that recorded nothing. `StartSpec.ClientSubdirs` creates
+  opencode's four `XDG_*` directories empty in the client directory.

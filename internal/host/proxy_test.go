@@ -394,6 +394,50 @@ func TestLocalProxy(t *testing.T) {
 	}
 }
 
+// TestLocalProxyFor: the handler for a tailnet identity serves the node
+// registered with it, looked up per request; another identity, or one no
+// node has, is refused.
+func TestLocalProxyFor(t *testing.T) {
+	e := newProxyEnv(t)
+	sess, tok := e.start(t, "claude-api")
+	h := e.s.LocalProxyFor("nSTABLEA") // node-a, the session's node
+	if code, body := e.call(t, h, "", "/anthropic", "bearer", tok); code != http.StatusOK {
+		t.Fatalf("in-process for node-a: %d %s", code, body)
+	}
+	if got := e.up.last().Header.Get("x-api-key"); got != plantedCred {
+		t.Errorf("upstream key %q, want the planted key", got)
+	}
+	if code, _ := e.call(t, e.s.LocalProxyFor("nSTABLEB"), "", "/anthropic", "bearer", tok); code != http.StatusForbidden {
+		t.Errorf("for node-b: %d, want 403", code)
+	}
+	unknown := e.s.LocalProxyFor("nSTABLE-NONE")
+	if code, _ := e.call(t, unknown, "", "/anthropic", "bearer", tok); code != http.StatusForbidden {
+		t.Errorf("for an unregistered identity: %d, want 403", code)
+	}
+	// Made before the node registers, it serves the node once it has.
+	late := e.s.LocalProxyFor("nSTABLELATE")
+	req := registerReq("node-late")
+	req.TailnetIdentity = "nSTABLELATE"
+	if _, err := e.s.Register(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := e.call(t, late, "", "/anthropic", "bearer", tok); code != http.StatusForbidden {
+		t.Errorf("node-late with node-a's token: %d, want 403", code)
+	}
+	sr := profileReq("claude-api")
+	sr.Node = "node-late"
+	lateSess, lateTok, err := e.s.startSession(context.Background(), sr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, body := e.call(t, late, "", "/anthropic", "bearer", lateTok.Reveal()); code != http.StatusOK {
+		t.Errorf("node-late's own session: %d %s", code, body)
+	}
+	if lateSess.NodeID == sess.NodeID {
+		t.Error("both sessions on one node")
+	}
+}
+
 // TestProxyNotOnSocketOrAPI: the socket handler has no proxy, and no API
 // pattern of either mux is under the proxy prefix; the proxy is not under
 // /api/v1 on the tailnet.

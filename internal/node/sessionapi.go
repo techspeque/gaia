@@ -36,6 +36,10 @@ type LocalSessions struct {
 	// Registrar, when set, is given a start request's secret before
 	// anything else is done with the request, so no log line shows it.
 	Registrar core.SecretRegistrar
+	// Forwarder serves the node's API-key sessions; nil refuses them. It
+	// must be the Manager's ManagerConfig.APIKeys, which releases a
+	// session at its end.
+	Forwarder *Forwarder
 }
 
 // registerProfile gives reg a start request's lent secret, and, as it may
@@ -69,6 +73,11 @@ func nodeSession(info SessionInfo) core.NodeSession {
 // for a profile whose login goes in a private directory (StoreDir), only
 // through the client's own import into that directory (StartSpec.Login),
 // with the injection's RunArgs added to its argv (core.WithRunArgs).
+//
+// A session lent an API key (Provider set) is first held on the
+// forwarder, whose base URL its environment names; it carries the
+// session token, never the key. A hold that fails refuses the start with
+// reason start_failed before anything is recorded.
 func (l *LocalSessions) StartSession(ctx context.Context, r core.NodeStartRequest) (core.NodeSession, error) {
 	registerProfile(l.Registrar, r.Profile)
 	if err := r.Validate(); err != nil {
@@ -91,8 +100,27 @@ func (l *LocalSessions) StartSession(ctx context.Context, r core.NodeStartReques
 				Message: "the profile runs " + p.Client + ", not " + r.Argv[0],
 			}).WithReason(core.ExitProfileRejected)
 		}
-		spec.Env, spec.Secrets = profileEnv(env, p, l.Manager.ClientDir(r.ID), l.Manager.LoginDir(r.ID))
-		spec.ClientDir = p.ConfigDirVar != ""
+		fwdBase := ""
+		if p.Provider != "" {
+			// Validate checked the surface takes a key of the provider.
+			in, _ := core.LookupAPIKeyInjection(p.Surface, p.Provider)
+			if l.Forwarder == nil {
+				return core.NodeSession{}, core.NewError(core.CodeUnavailable,
+					"this node has no forwarder for API-key sessions").WithReason(core.ExitStartFailed)
+			}
+			base, err := l.Forwarder.Hold(r.ID)
+			if err != nil {
+				return core.NodeSession{}, core.NewError(core.CodeUnavailable,
+					"the node's forwarder cannot serve the session: "+err.Error()).WithReason(core.ExitStartFailed)
+			}
+			fwdBase = base
+			spec.APIKey = true
+			spec.ClientDir = true
+			spec.ClientSubdirs = apiKeyClientDirs(in)
+			spec.Argv = core.WithRunArgs(r.Argv, in.RunArgs)
+		}
+		spec.Env, spec.Secrets = profileEnv(env, p, l.Manager.ClientDir(r.ID), l.Manager.LoginDir(r.ID), fwdBase)
+		spec.ClientDir = spec.ClientDir || p.ConfigDirVar != ""
 		if p.StoreDir {
 			// Validate checked the surface takes a login in a directory.
 			in, _ := core.LookupInjection(p.Surface, core.KindSubscription)
@@ -105,6 +133,11 @@ func (l *LocalSessions) StartSession(ctx context.Context, r core.NodeStartReques
 		return nodeSession(info), nil
 	}
 	if info.ID.IsZero() {
+		if _, gerr := l.Manager.Get(r.ID); spec.APIKey && gerr != nil {
+			// Nothing was recorded: no end will release the hold. (A start
+			// of an id the node already runs leaves that session's hold.)
+			l.Forwarder.Release(r.ID)
+		}
 		return core.NodeSession{}, err
 	}
 	ce := &core.Error{Code: core.CodeInternal, Message: err.Error()}

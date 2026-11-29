@@ -237,7 +237,7 @@ func TestHandler(t *testing.T) {
 	}))
 	defer upstream.Close()
 	base, _ := url.Parse(upstream.URL)
-	h := Handler(Forwarder(base, http.DefaultTransport, "gaia-host", nil, nil))
+	h := Handler(SocketForwarder(base, http.DefaultTransport, "gaia-host", nil, nil))
 
 	call := func(method, path, body string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
@@ -293,13 +293,13 @@ func TestHandler(t *testing.T) {
 	}
 }
 
-func TestForwarderHostUnreachable(t *testing.T) {
+func TestSocketForwarderHostUnreachable(t *testing.T) {
 	down := roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("no route to host") })
 	base, _ := url.Parse("https://gaia-host")
 	var logs bytes.Buffer
 	ready := &Link{}
 	ready.Set(PhaseReady)
-	h := Handler(Forwarder(base, down, "gaia-host", ready, logger(&logs)))
+	h := Handler(SocketForwarder(base, down, "gaia-host", ready, logger(&logs)))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, core.NodesPath, nil))
 	var e core.ErrorResponse
@@ -325,7 +325,7 @@ func forward(t *testing.T, h http.Handler) (*httptest.ResponseRecorder, *core.Er
 	return rec, e.Error, took
 }
 
-func TestForwarderRecovering(t *testing.T) {
+func TestSocketForwarderRecovering(t *testing.T) {
 	// A host that takes the request and never answers: the stalled tailnet
 	// path of fix-0004.
 	release := make(chan struct{})
@@ -341,7 +341,7 @@ func TestForwarderRecovering(t *testing.T) {
 	link := &Link{}
 	link.Set(PhaseConfirming)
 	link.Failed(errors.New("context deadline exceeded"))
-	h := Handler(Forwarder(base, http.DefaultTransport, "gaia-host", link, nil))
+	h := Handler(SocketForwarder(base, http.DefaultTransport, "gaia-host", link, nil))
 
 	rec, e, took := forward(t, h)
 	if took > RecoveryWait+time.Second {
@@ -370,7 +370,7 @@ func TestForwarderRecovering(t *testing.T) {
 	notJoined := roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return nil, errors.New("this node has not joined the tailnet yet")
 	})
-	rec, e, took = forward(t, Handler(Forwarder(base, notJoined, "gaia-host", joining, nil)))
+	rec, e, took = forward(t, Handler(SocketForwarder(base, notJoined, "gaia-host", joining, nil)))
 	if rec.Code != http.StatusServiceUnavailable || e == nil || took > time.Second ||
 		!strings.Contains(e.Message, "re-establishing its connection to the host gaia-host (joining the tailnet") ||
 		!strings.Contains(e.Message, "has not joined the tailnet yet") {
@@ -378,7 +378,7 @@ func TestForwarderRecovering(t *testing.T) {
 	}
 }
 
-func TestForwarderRecoveringAnswered(t *testing.T) {
+func TestSocketForwarderRecoveringAnswered(t *testing.T) {
 	// Not ready, but the host answers: the answer is passed on, and a body
 	// that streams past RecoveryWait is not cut off once headers arrived.
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -392,13 +392,13 @@ func TestForwarderRecoveringAnswered(t *testing.T) {
 	base, _ := url.Parse(up.URL)
 	link := &Link{}
 	link.Set(PhaseRegistering)
-	rec, _, _ := forward(t, Handler(Forwarder(base, http.DefaultTransport, "gaia-host", link, nil)))
+	rec, _, _ := forward(t, Handler(SocketForwarder(base, http.DefaultTransport, "gaia-host", link, nil)))
 	if rec.Code != http.StatusOK || rec.Body.String() != "ab" {
 		t.Errorf("%d %q", rec.Code, rec.Body.String())
 	}
 }
 
-func TestForwarderReadyUnbounded(t *testing.T) {
+func TestSocketForwarderReadyUnbounded(t *testing.T) {
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(RecoveryWait + 500*time.Millisecond)
 		_, _ = io.WriteString(w, `{"nodes":[]}`)
@@ -407,7 +407,7 @@ func TestForwarderReadyUnbounded(t *testing.T) {
 	base, _ := url.Parse(slow.URL)
 	link := &Link{}
 	link.Set(PhaseReady)
-	rec, _, _ := forward(t, Handler(Forwarder(base, http.DefaultTransport, "gaia-host", link, nil)))
+	rec, _, _ := forward(t, Handler(SocketForwarder(base, http.DefaultTransport, "gaia-host", link, nil)))
 	if rec.Code != http.StatusOK || rec.Body.String() != `{"nodes":[]}` {
 		t.Errorf("%d %s", rec.Code, rec.Body)
 	}

@@ -190,11 +190,12 @@ func runHost(args []string, stderr io.Writer, goos string) int {
 		Name: name, Credentials: vault, KeyFile: keyFile, Registrar: redactor, LendWait: *lendWait})
 	openCredentials(ctx, srv, keyFile, log)
 	if *withNode {
-		mgr, local, err := openSessions(ctx, state, name, srv, redactor, log)
+		mgr, local, fwd, err := openSessions(ctx, state, name, srv, redactor, srv.LocalProxyFor(node.LocalIdentity), log)
 		if err != nil {
 			log.Error("cannot start the local node's sessions", "err", err)
 			return 1
 		}
+		defer fwd.Close()
 		defer mgr.Close()
 		router.local = local
 		go mgr.Run(ctx)

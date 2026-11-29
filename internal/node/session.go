@@ -116,6 +116,19 @@ type ManagerConfig struct {
 	// KEY=VALUE; the variables a profile session never inherits
 	// (core.SessionRemovedEnvVars) are dropped from it. Default: os.Environ.
 	ClientEnv func() []string
+	// APIKeys, when set, holds the forwarder for the node's API-key
+	// sessions (StartSpec.APIKey): OpenManager reholds every live one a
+	// previous daemon started, and a session's end releases it.
+	APIKeys APIKeyHolds
+}
+
+// APIKeyHolds is the forwarder as the session manager drives it.
+// *Forwarder implements it.
+type APIKeyHolds interface {
+	// Rehold holds again a live API-key session a previous daemon started.
+	Rehold(id core.SessionID)
+	// Release lets go of an API-key session that ended.
+	Release(id core.SessionID)
 }
 
 // LoginReturner is the host as a node returns to it the login a session's
@@ -152,6 +165,13 @@ type StartSpec struct {
 	// directory (Manager.ClientDir): created empty at 0700 before the
 	// supervisor starts, removed when the session ends.
 	ClientDir bool
+	// ClientSubdirs are created empty at 0700 in the private client
+	// directory (ClientDir must be set), by name.
+	ClientSubdirs []string
+	// APIKey marks a session lent an API key, served by the node's
+	// forwarder: its record notes it (no secret), and its end releases
+	// the session from ManagerConfig.APIKeys.
+	APIKey bool
 	// Login, when set, is a subscription login the client keeps in a store
 	// of its own: imported into the session's private login directory
 	// (Manager.LoginDir) before the supervisor starts, exported and
@@ -252,6 +272,9 @@ type record struct {
 	Sync   core.SyncState `json:"sync,omitempty"`
 	// Login is the session's private login directory, nil for none.
 	Login *loginRecord `json:"login,omitempty"`
+	// APIKey is set for a session lent an API key, which the node's
+	// forwarder serves while it lives. It holds no secret.
+	APIKey bool `json:"api_key,omitempty"`
 }
 
 func (r *record) info() SessionInfo {
@@ -355,6 +378,15 @@ func OpenManager(ctx context.Context, cfg ManagerConfig) (*Manager, error) {
 	if err := m.load(); err != nil {
 		cancel()
 		return nil, err
+	}
+	// Live API-key sessions are held on the forwarder again before they
+	// are reconciled, so one found ended releases its hold.
+	if cfg.APIKeys != nil {
+		for _, id := range m.ids() {
+			if rec := m.recs[id]; rec.APIKey && !rec.State.Terminal() {
+				cfg.APIKeys.Rehold(id)
+			}
+		}
 	}
 	// The checkouts of live sessions are held again before anything else can
 	// take them: no start is served before OpenManager returns, so these
@@ -650,6 +682,7 @@ func (m *Manager) Start(ctx context.Context, spec StartSpec) (SessionInfo, error
 	rec := &record{
 		Version: recordVersion, SessionID: spec.ID, CreatedAt: now, Mode: spec.Mode,
 		Argv: redactArgv(spec.Argv, spec.Secrets), State: core.SessionStarting, StartedAt: now,
+		APIKey: spec.APIKey,
 	}
 	if co != nil {
 		rec.Repo, rec.Branch, rec.Sync = spec.Repo, spec.Branch, core.SyncPending
@@ -691,6 +724,14 @@ func (m *Manager) Start(ctx context.Context, spec StartSpec) (SessionInfo, error
 			release()
 			_ = os.RemoveAll(dir)
 			return SessionInfo{}, fmt.Errorf("creating the session's private client directory: %w", err)
+		}
+		for _, sub := range spec.ClientSubdirs {
+			if err := os.Mkdir(filepath.Join(m.ClientDir(spec.ID), filepath.Base(sub)), 0o700); err != nil {
+				m.mu.Unlock()
+				release()
+				_ = os.RemoveAll(dir)
+				return SessionInfo{}, fmt.Errorf("creating the session's private client directory: %w", err)
+			}
 		}
 	}
 	m.recs[spec.ID] = rec
@@ -1148,6 +1189,9 @@ func (m *Manager) transition(rec *record, to core.SessionState, code *int, signa
 	}
 	if to.Terminal() {
 		m.removeClientDir(rec.SessionID)
+		if rec.APIKey && m.cfg.APIKeys != nil {
+			m.cfg.APIKeys.Release(rec.SessionID)
+		}
 		if rec.Login.pending() {
 			m.endLogin(rec)
 		}

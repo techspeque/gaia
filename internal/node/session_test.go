@@ -1220,6 +1220,87 @@ func TestClientDirRemovedByNewManager(t *testing.T) {
 	}
 }
 
+// ----- API-key sessions -----
+
+// holdLog records a manager's holds and releases.
+type holdLog struct {
+	mu     sync.Mutex
+	events []string
+}
+
+func (h *holdLog) Rehold(id core.SessionID)  { h.add("rehold " + id.String()) }
+func (h *holdLog) Release(id core.SessionID) { h.add("release " + id.String()) }
+
+func (h *holdLog) add(e string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.events = append(h.events, e)
+}
+
+func (h *holdLog) all() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.events)
+}
+
+// An API-key session's record notes it; a reopened manager reholds it
+// while it lives (and not a session without an API key, nor an ended
+// one), and its end releases it once.
+func TestAPIKeyHoldAcrossRestart(t *testing.T) {
+	root := newRoot(t)
+	cfg := baseConfig(root, nil)
+	h1 := &holdLog{}
+	cfg.APIKeys = h1
+	m1, err := OpenManager(ctxT(t), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := newStart(t, "print:started", "echo", "exit:0")
+	key.Mode, key.APIKey = core.SessionInteractive, true
+	plain := newStart(t, "sleep:1h")
+	ended := newStart(t, "exit:0")
+	ended.APIKey = true
+	for _, s := range []StartSpec{key, plain, ended} {
+		if _, err := m1.Start(ctxT(t), s); err != nil {
+			m1.Close()
+			t.Fatal(err)
+		}
+	}
+	waitState(t, m1, ended.ID, core.SessionExited)
+	if got := h1.all(); !slices.Equal(got, []string{"release " + ended.ID.String()}) {
+		t.Errorf("first manager: %q", got)
+	}
+	m1.Close()
+	var rec record
+	b, err := os.ReadFile(filepath.Join(root, key.ID.String(), recordFile))
+	if err != nil || json.Unmarshal(b, &rec) != nil || !rec.APIKey {
+		t.Fatalf("record %s %v", b, err)
+	}
+
+	h2 := &holdLog{}
+	cfg.APIKeys = h2
+	m2 := openManager(t, cfg)
+	if got := h2.all(); !slices.Equal(got, []string{"rehold " + key.ID.String()}) {
+		t.Fatalf("reopened manager: %q", got)
+	}
+	term, err := (&LocalSessions{Manager: m2}).AttachSession(ctxT(t), key.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := term.Input(ctxT(t), []byte("go\n")); err != nil {
+		t.Fatal(err)
+	}
+	_ = term.Close()
+	waitState(t, m2, key.ID, core.SessionExited)
+	if _, err := m2.Stop(ctxT(t), plain.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, m2, plain.ID, core.SessionStopped)
+	if got := h2.all(); !slices.Equal(got, []string{"rehold " + key.ID.String(), "release " + key.ID.String()}) {
+		t.Errorf("after the end: %q", got)
+	}
+}
+
 // ----- private login directories -----
 
 // loginHost is an in-process Reporter and LoginReturner that records the

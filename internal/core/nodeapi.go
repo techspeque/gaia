@@ -78,7 +78,13 @@ type NodeStartRequest struct {
 // private directory, through the surface's directory-form injection
 // (Injection.DirectoryForm). ConfigDirVar, when set, is pointed at a
 // private, empty directory for the session. Secret is empty for a profile
-// that lends no subscription.
+// that lends no subscription and no API key.
+//
+// Provider is set exactly for a session lent an API key: Secret is then
+// the session token, never the key, SecretVar and ConfigDirVar are those
+// of the surface's API-key injection for the provider
+// (LookupAPIKeyInjection), and the node points the injection's base-URL
+// variable at its forwarder's route for the provider.
 //
 // Its encoding/json form shows Redacted in the secret's place, and leaves
 // out an empty secret; MarshalWire encodes the value.
@@ -86,6 +92,7 @@ type NodeProfile struct {
 	Surface      SurfaceName       `json:"surface"`
 	Client       string            `json:"client"`
 	Env          map[string]string `json:"env,omitempty"`
+	Provider     string            `json:"provider,omitempty"`
 	SecretVar    string            `json:"secret_var,omitempty"`
 	ConfigDirVar string            `json:"config_dir_var,omitempty"`
 	StoreDir     bool              `json:"store_dir,omitempty"`
@@ -169,7 +176,9 @@ func (r NodeStartRequest) Validate() error {
 // variable or directory, a variable or directory without a secret, a
 // secret both in a variable and in a directory, and a secret or
 // configuration directory variable, or a directory, that is not the
-// surface's injection's.
+// surface's injection's. A profile with a Provider must carry a token in
+// the variable, and the configuration directory variable, of the surface's
+// API-key injection for that provider, and no directory.
 func (p *NodeProfile) validate(argv0 string) error {
 	refuse := func(msg string, kv ...string) error {
 		d := map[string]string{"surface": string(p.Surface), "argv0": argv0}
@@ -200,6 +209,22 @@ func (p *NodeProfile) validate(argv0 string) error {
 	}
 	if p.Secret.Empty() != (p.SecretVar == "" && !p.StoreDir) {
 		return refuse("a profile's secret and its variable or private directory go together")
+	}
+	if p.Provider != "" {
+		in, ok := LookupAPIKeyInjection(p.Surface, p.Provider)
+		switch {
+		case !ok:
+			return refuse("surface "+string(s.Name)+" takes no API key of provider "+quote(p.Provider), "provider", p.Provider)
+		case p.StoreDir:
+			return refuse("an API-key session's token goes in a variable, not in a private directory", "provider", p.Provider)
+		case p.SecretVar != in.SecretVar:
+			return refuse("the token variable "+quote(p.SecretVar)+" is not surface "+string(s.Name)+"'s for provider "+p.Provider,
+				"provider", p.Provider, "secret_var", p.SecretVar)
+		case p.ConfigDirVar != in.ConfigDirVar:
+			return refuse("the configuration directory variable "+quote(p.ConfigDirVar)+" is not surface "+string(s.Name)+"'s for provider "+p.Provider,
+				"provider", p.Provider, "config_dir_var", p.ConfigDirVar)
+		}
+		return nil
 	}
 	if p.StoreDir {
 		in, ok := LookupInjection(p.Surface, KindSubscription)

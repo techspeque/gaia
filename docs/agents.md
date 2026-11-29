@@ -291,3 +291,15 @@ For the forwarder to know:
 What it does not confirm: a successful, streamed answer through either
 client (the upstream refuses every request); usage figures in a real
 response; Linux.
+
+How Gaia uses it (the API-key rows of `core.Injections`): a Claude Code
+session lent an Anthropic key gets `ANTHROPIC_BASE_URL` set to its node
+forwarder's `/anthropic` route, the session token in
+`ANTHROPIC_AUTH_TOKEN` and a private, empty `CLAUDE_CONFIG_DIR`; an
+opencode session lent an OpenAI key gets the forwarder's `/openai` route
+plus `/v1` as the `baseURL` in `OPENCODE_CONFIG_CONTENT`, the token in
+`OPENAI_API_KEY`, its four `XDG_*` directories private and empty, and
+`--standalone`. Any other client and provider pair takes no key: such a
+start is refused (exit 92). The checks above are kept as
+`internal/node/apikey_confirm_test.go`, skipped when a client is not on
+`PATH`.

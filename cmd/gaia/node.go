@@ -187,17 +187,19 @@ func nodeDaemon(cfg nodeConfig, log *slog.Logger) int {
 	if cfg.redactor == nil {
 		cfg.redactor = &logging.Redactor{}
 	}
-	mgr, local, err := openSessions(ctx, cfg.state, cfg.name, hostClient, cfg.redactor, log)
+	mgr, local, fwd, err := openSessions(ctx, cfg.state, cfg.name, hostClient, cfg.redactor,
+		node.HostUpstream(base, transport, log), log)
 	if err != nil {
 		log.Error("cannot start the node's sessions", "err", err)
 		return 1
 	}
+	defer fwd.Close()
 	defer mgr.Close()
 	go mgr.Run(ctx)
 
 	served := make(chan error, 1)
 	go func() {
-		fwd := node.Forwarder(base, transport, cfg.host, link, log)
+		fwd := node.SocketForwarder(base, transport, cfg.host, link, log)
 		served <- serveHTTP(ctx, l, node.Handler(node.RegisterSecrets(cfg.redactor, fwd)), log)
 	}()
 	log.Info("node started", "socket", l.Path(), "state", cfg.state, "host", cfg.host, "name", cfg.name)

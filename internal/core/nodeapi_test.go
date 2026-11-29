@@ -241,6 +241,74 @@ func TestNodeStartRequestStoreDir(t *testing.T) {
 	}
 }
 
+const testSessionToken = "gst_test-session-token-0123456789"
+
+func apiKeyRequest() NodeStartRequest {
+	return NodeStartRequest{
+		ID: NewSessionID([16]byte{7}), Mode: SessionHeadless, Argv: []string{"/usr/bin/claude", "-p", "hi"},
+		Profile: &NodeProfile{
+			Surface: SurfaceClaudeCode, Client: "claude", Provider: "anthropic",
+			SecretVar: "ANTHROPIC_AUTH_TOKEN", ConfigDirVar: "CLAUDE_CONFIG_DIR",
+			Secret: NewSecretPayload(NewSecret(testSessionToken)),
+		},
+	}
+}
+
+// An API-key start carries its provider and token: the token is Redacted
+// in JSON and present only in the wire form; only the row's variables are
+// accepted.
+func TestNodeStartRequestAPIKey(t *testing.T) {
+	r := apiKeyRequest()
+	if err := r.Validate(); err != nil {
+		t.Fatalf("valid API-key request: %v", err)
+	}
+	oc := NodeStartRequest{ID: r.ID, Mode: SessionHeadless, Argv: []string{"opencode", "run", "hi"},
+		Profile: &NodeProfile{Surface: SurfaceOpencode, Client: "opencode", Provider: "openai",
+			SecretVar: "OPENAI_API_KEY", Secret: NewSecretPayload(NewSecret(testSessionToken))}}
+	if err := oc.Validate(); err != nil {
+		t.Fatalf("valid opencode API-key request: %v", err)
+	}
+	b, _ := json.Marshal(r)
+	if strings.Contains(string(b), testSessionToken) || !strings.Contains(string(b), `"secret":"`+Redacted+`"`) ||
+		!strings.Contains(string(b), `"provider":"anthropic"`) {
+		t.Errorf("JSON: %s", b)
+	}
+	for _, s := range []string{fmt.Sprintf("%v", r), fmt.Sprintf("%+v", *r.Profile), fmt.Sprintf("%#v", *r.Profile)} {
+		if strings.Contains(s, testSessionToken) {
+			t.Errorf("formatted request shows the token: %s", s)
+		}
+	}
+	w, err := r.MarshalWire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back NodeStartRequest
+	if err := json.Unmarshal(w, &back); err != nil || back.Validate() != nil ||
+		back.Profile.Provider != "anthropic" || back.Profile.Secret.Secret().Reveal() != testSessionToken {
+		t.Fatalf("round trip: %v %+v", err, back.Profile)
+	}
+	for name, mut := range map[string]func(r *NodeStartRequest){
+		"subscription variable":   func(r *NodeStartRequest) { r.Profile.SecretVar = "CLAUDE_CODE_OAUTH_TOKEN" },
+		"another key variable":    func(r *NodeStartRequest) { r.Profile.SecretVar = "ANTHROPIC_API_KEY" },
+		"no config dir":           func(r *NodeStartRequest) { r.Profile.ConfigDirVar = "" },
+		"another config dir":      func(r *NodeStartRequest) { r.Profile.ConfigDirVar = "HOME" },
+		"store dir with provider": func(r *NodeStartRequest) { r.Profile.StoreDir = true },
+		"no token":                func(r *NodeStartRequest) { r.Profile.Secret, r.Profile.SecretVar = SecretPayload{}, "" },
+		"unknown pair":            func(r *NodeStartRequest) { r.Profile.Provider = "openai" },
+		"provider without a row":  func(r *NodeStartRequest) { r.Profile.Provider = "openrouter" },
+		"unknown provider":        func(r *NodeStartRequest) { r.Profile.Provider = "nope" },
+		"token without provider":  func(r *NodeStartRequest) { r.Profile.Provider = "" },
+	} {
+		r := apiKeyRequest()
+		mut(&r)
+		err := r.Validate()
+		var ce *Error
+		if !errors.As(err, &ce) || ce.Code != CodeInvalidArgument || ce.Details[DetailReason] != "profile_rejected" {
+			t.Errorf("%s: %v, want invalid_argument with reason profile_rejected", name, err)
+		}
+	}
+}
+
 // A login-return request prints and JSON-encodes Redacted, and only its
 // wire form, which round-trips, holds the login.
 func TestLoginReturnRequest(t *testing.T) {

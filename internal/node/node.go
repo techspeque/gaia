@@ -2,7 +2,9 @@
 // `gaia host --node` (RunLocal), which registers the host's own machine,
 // and the node on another machine (`gaia node`), which registers with the
 // host over the tailnet, heartbeats (Run) and forwards its local socket's
-// API requests to the host (Handler, Forwarder). This package does not
+// API requests to the host (Handler, SocketForwarder). Its API-key sessions
+// reach the host's proxy through a forwarder on 127.0.0.1 (Forwarder).
+// This package does not
 // touch tsnet: the caller supplies the connection to the host.
 package node
 
