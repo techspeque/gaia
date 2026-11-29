@@ -28,7 +28,7 @@ slices:
       plan: .metis/plans/phase-2-plan.md
       plan_section: §2.9
       coded: true
-      reviewed: false
+      reviewed: true
       review_cycles: 1
       created: ""
     - id: phase-2-ws-2.10
