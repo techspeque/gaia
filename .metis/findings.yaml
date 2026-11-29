@@ -510,3 +510,12 @@ findings:
       status: open
       cycle: 1
       file: docs_test.go
+    - id: f-045
+      date: "2026-11-29"
+      slice: phase-2-ws-2.10
+      severity: P3
+      category: maint
+      finding: .metis/briefs/phase-2-ws-2.10.md:200 — The report claims GAIA_AUTHKEY/TS_AUTHKEY reach sessions, but cmd/gaia/daemon.go:354–363 explicitly unsets both when reading the tailnet auth key. Correct or qualify the observation with a demonstrated path that bypasses this cleanup.
+      status: advisory
+      cycle: 1
+      file: metis/briefs/phase-2-ws-2.10.md
