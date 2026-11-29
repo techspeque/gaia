@@ -422,3 +422,17 @@ slices:
       reviewed: true
       review_cycles: 1
       created: ""
+    - id: phase-2-ws-2.8
+      title: Node forwarder and API-key sessions end to end
+      type: feat
+      priority: p2
+      risk: high
+      stage: credentials
+      coder: claude-code/opus-5-5
+      reviewer: codex/gpt-6-astra
+      plan: .metis/plans/phase-2-plan.md
+      plan_section: §2.8
+      coded: true
+      reviewed: true
+      review_cycles: 1
+      created: ""
