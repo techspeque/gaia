@@ -31,10 +31,6 @@ slices:
       reviewed: false
       review_cycles: 0
       created: ""
-      waiting:
-        reason: Should subscription-profile interactive opencode also receive --standalone? The brief restricts RunArgs to run and explicitly leaves interactive handling open for the Human, while docs/agents.md:159 requires standalone on every command.
-        since: "2026-11-29T00:33:51Z"
-        human: true
     - id: phase-2-ws-2.7
       title: Session tokens and the host proxy
       type: feat
