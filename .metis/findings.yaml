@@ -501,3 +501,12 @@ findings:
       status: open
       cycle: 1
       file: SECURITY.md
+    - id: f-044
+      date: "2026-11-29"
+      slice: phase-2-ws-2.10
+      severity: P3
+      category: tests
+      finding: docs_test.go:36 — The GitHub-token pattern requires 20 body characters, missing ghp_0123456789abcdef and other 16–19-character bodies required by the committed brief (lines 89–94). Use the contracted 16-character threshold and add boundary cases proving those bodies are detected.
+      status: open
+      cycle: 1
+      file: docs_test.go
