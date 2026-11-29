@@ -219,7 +219,11 @@ subscription (`gaia run --profile P -- opencode …`):
 - **The session** runs with the node user's environment without any
   credential, base-URL or `XDG_*` base-directory variable, then the
   profile's env template, then the four `XDG_*` variables. No variable
-  holds the login. `--standalone` is added after a `run` subcommand.
+  holds the login. `--standalone` is added to every start: after a `run`
+  subcommand, otherwise after `opencode` itself, so an interactive session
+  (no subcommand) gets it too. The interactive start was not tried against
+  the real opencode: the confirmation above ran `auth list`, `auth
+  import`, `auth export` and `run` only.
 - **After the session**, also when a later daemon finds it ended, the node
   runs `opencode auth export --standalone` in the directory and returns
   what it printed to the host (`POST /api/v1/sessions/{id}/login`, tailnet

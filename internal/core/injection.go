@@ -21,7 +21,8 @@ import (
 // the node's is seen. Before the session the node runs the client with
 // ImportArgv, the secret on standard input; after it, with ExportArgv,
 // which prints the login back for the host to keep (ADR-0003 rule 8).
-// RunArgs go after the "run" subcommand of the session's argv (WithRunArgs).
+// RunArgs go into every start of the session's client: after a "run"
+// subcommand, else after the client (WithRunArgs).
 type Injection struct {
 	Surface      SurfaceName
 	Kind         CredentialKind
@@ -120,17 +121,22 @@ func IsSessionRemovedEnvVar(name string) bool {
 }
 
 // WithRunArgs returns a copy of argv with args inserted after its "run"
-// subcommand (argv[1]); argv as it is when it has no such subcommand or
+// subcommand (argv[1]) or, for any other start, the interactive one with no
+// subcommand included, after the client (argv[0]); argv as it is when it
 // already holds args there.
 func WithRunArgs(argv, args []string) []string {
-	if len(args) == 0 || len(argv) < 2 || argv[1] != "run" {
+	if len(args) == 0 || len(argv) == 0 {
 		return argv
 	}
-	if len(argv) >= 2+len(args) && slices.Equal(argv[2:2+len(args)], args) {
+	at := 1
+	if len(argv) >= 2 && argv[1] == "run" {
+		at = 2
+	}
+	if len(argv) >= at+len(args) && slices.Equal(argv[at:at+len(args)], args) {
 		return argv
 	}
 	out := make([]string, 0, len(argv)+len(args))
-	out = append(out, argv[:2]...)
+	out = append(out, argv[:at]...)
 	out = append(out, args...)
-	return append(out, argv[2:]...)
+	return append(out, argv[at:]...)
 }

@@ -109,9 +109,12 @@ func TestWithRunArgs(t *testing.T) {
 		{[]string{"opencode", "run", "say ok"}, []string{"opencode", "run", "--standalone", "say ok"}},
 		{[]string{"/bin/opencode", "run"}, []string{"/bin/opencode", "run", "--standalone"}},
 		{[]string{"opencode", "run", "--standalone", "x"}, []string{"opencode", "run", "--standalone", "x"}},
-		{[]string{"opencode"}, []string{"opencode"}},
-		{[]string{"opencode", "serve"}, []string{"opencode", "serve"}},
-		{[]string{"opencode", "x", "run"}, []string{"opencode", "x", "run"}},
+		// Interactive (no subcommand) and every other start get it too.
+		{[]string{"opencode"}, []string{"opencode", "--standalone"}},
+		{[]string{"opencode", "--model", "m"}, []string{"opencode", "--standalone", "--model", "m"}},
+		{[]string{"opencode", "--standalone"}, []string{"opencode", "--standalone"}},
+		{[]string{"opencode", "serve"}, []string{"opencode", "--standalone", "serve"}},
+		{[]string{"opencode", "x", "run"}, []string{"opencode", "--standalone", "x", "run"}},
 	} {
 		in := slices.Clone(c.in)
 		if got := WithRunArgs(in, sa); !slices.Equal(got, c.want) {

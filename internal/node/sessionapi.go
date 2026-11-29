@@ -68,7 +68,7 @@ func nodeSession(info SessionInfo) core.NodeSession {
 // variable. Its secret reaches the agent only in that environment, or,
 // for a profile whose login goes in a private directory (StoreDir), only
 // through the client's own import into that directory (StartSpec.Login),
-// with the injection's RunArgs added to a "run" argv.
+// with the injection's RunArgs added to its argv (core.WithRunArgs).
 func (l *LocalSessions) StartSession(ctx context.Context, r core.NodeStartRequest) (core.NodeSession, error) {
 	registerProfile(l.Registrar, r.Profile)
 	if err := r.Validate(); err != nil {
