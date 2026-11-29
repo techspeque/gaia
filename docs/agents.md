@@ -248,3 +248,46 @@ every log line. The login is in the client's own files in the private
 directory for the session's lifetime (OVERVIEW §3.3), never in an argument
 list, a log line, the stored scrollback, an API response or a file Gaia
 writes.
+
+## API keys through the forwarder: where each client sends its requests
+
+Checked on 2026-11-29 with Claude Code 2.1.332 and opencode 2.3.2 on macOS
+27.0 (arm64), for phase-2-ws-2.8. Run by hand outside the coder session,
+which was not permitted to run either CLI. The set-up is that of the two
+sections above: the environment built from nothing, a throwaway `HOME`
+holding a planted login for each client, a fake value as the token, and a
+test upstream on 127.0.0.1 that records which known value arrived in which
+header, never the value, and answers 401.
+
+| Client | Command and environment | What reached the upstream | Output |
+|---|---|---|---|
+| Claude Code | `claude -p "say ok"`, standard input from `/dev/null`; fresh `CLAUDE_CONFIG_DIR` (0700); `ANTHROPIC_BASE_URL=http://127.0.0.1:P/anthropic`; the token in `ANTHROPIC_AUTH_TOKEN` | `POST /anthropic/v1/messages`, 7 times in 45 s, each `Authorization: Bearer` the token, no `x-api-key`; one `HEAD /anthropic/api/hello` with no authorization header | none; still retrying against the 401 when stopped at 45 s |
+| opencode | `opencode run --standalone -m openai/gpt-5.2 "say ok"`, standard input from `/dev/null`; the four `XDG_*` variables naming fresh directories with no login (`auth list` there: `[]`); `OPENCODE_CONFIG_CONTENT={"provider":{"openai":{"options":{"baseURL":"http://127.0.0.1:P/openai/v1"}}}}`; the token in `OPENAI_API_KEY` | `POST /openai/v1/responses` (3) and `GET /openai/v1/responses` (1), each `Authorization: Bearer` the token, no `x-api-key` | the upstream's error, then exit |
+
+What this confirms:
+
+- **A base URL with a path is kept.** Claude Code sends to
+  `<base>/v1/messages`, opencode to `<base>/responses` under the configured
+  `baseURL`; neither drops the path prefix.
+- **The token arrives as a bearer header** from both clients, and the
+  planted login under `HOME` is never sent (Claude Code: the planted file
+  login; opencode: the planted API-key login, still listed under `HOME`
+  when checked just before the run).
+- **The token is written to no file**: none of the 7 files in Claude
+  Code's configuration directory and no file under opencode's private
+  directories contains it. opencode's log there has its `args=[…]` lines
+  and no mention of `OPENAI_API_KEY`.
+- **opencode needs no stored login** when the key is in `OPENAI_API_KEY`.
+- Neither run raised a prompt.
+
+For the forwarder to know:
+
+- Claude Code makes one unauthenticated `HEAD <base>/api/hello` before its
+  model requests.
+- Against a 401, Claude Code with `ANTHROPIC_AUTH_TOKEN` retries for at
+  least 45 s without output; opencode gives up after 3 attempts.
+- opencode also sends a `GET <base>/responses` (not looked into further).
+
+What it does not confirm: a successful, streamed answer through either
+client (the upstream refuses every request); usage figures in a real
+response; Linux.
