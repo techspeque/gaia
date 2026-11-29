@@ -9,9 +9,9 @@ slices:
       reviewer: codex/gpt-6-astra
       plan: .metis/plans/phase-2-plan.md
       plan_section: 'Workstream 2.9: Usage capture and `gaia usage`'
-      coded: true
+      coded: false
       reviewed: false
-      review_cycles: 0
+      review_cycles: 1
       notes: 'CI run 46217344894 on commit e7a66b5 (feature/phase-2-credentials). Attempt 1: verify (macos-latest) failed TestHostTailnetEndToEnd in cmd/gaia, tailnet_test.go:207 "no tailnet address logged" after 0.38 s, the tsnet log still at "Tailscale is starting"; verify (ubuntu-latest) failed TestNodesOverTailnet in cmd/gaia, node_test.go:262: gaia nodes on node-b with the host down exited 99 "this node is re-establishing its connection to the host ... the host did not answer within 3s; try again in a few seconds". Attempt 2 (failed jobs rerun, same commit): macOS passed; ubuntu failed a third test, TestUsageUnknownCounts/stream_cut_before_DONE in internal/proxy, usage_test.go:208 "unexpected EOF". Three different tests on one commit, so these are races, in the tests or in the product. For each, decide which with evidence and say so in the brief: a test that reads before the thing it waits for (fix the test with a real synchronisation point), or a product path that is wrong under load (fix the product; the proxy cutting a forwarded body short and gaia nodes answering 99 with the host down are both candidates for a product defect). No retries and no sleeps as the fix, and no weakening of what a test claims. Run each of the three at least 50 times on Linux (docker is allowed in the coder session now; -race and -count help) and say how; list the files touched in owned_paths, including test files in cmd/gaia and internal/proxy.'
       created: "2026-11-29"
     - id: phase-2-gate
