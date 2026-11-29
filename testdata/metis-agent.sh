@@ -13,7 +13,37 @@
 #
 #   coder     commit a file through `metis commit`, verify, flip coded
 #   reviewer  flip reviewed
+#
+# Copied under the base name `claude` or `opencode`, it is that client for a
+# profile session (argv[0] must be the surface's client), with the fake
+# agent copied as fake/claude or fake/opencode next to it. `auth …` goes to
+# the fake client (opencode's import and export of the lent login). Else a
+# leading `run` and every `--…` switch (opencode's --standalone) are
+# dropped, and the fake client runs once as a headless start would, before
+# the steps: `claude -p` reports its login and token variables and, with
+# ANTHROPIC_BASE_URL set, makes the model request; `opencode run` reports
+# its stored login and, with an API key, makes the model request.
 set -eu
+
+self=$(basename "$0")
+case $self in
+claude | opencode)
+	fake="$(dirname "$0")/fake/$self"
+	if [ "${1:-}" = auth ]; then
+		exec "$fake" "$@"
+	fi
+	if [ "${1:-}" = run ]; then
+		shift
+	fi
+	while [ $# -gt 0 ] && [ "${1#--}" != "$1" ]; do
+		shift
+	done
+	case $self in
+	claude) "$fake" -p x env:ANTHROPIC_AUTH_TOKEN ;;
+	opencode) "$fake" run x env:OPENAI_API_KEY ;;
+	esac
+	;;
+esac
 
 role=$1
 slice=$2

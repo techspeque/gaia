@@ -42,6 +42,10 @@ const (
 	tailnetTrapCode = 97
 )
 
+// proxyUpstreamsEnv, "provider=URL,…", sets a child daemon's
+// proxyUpstreams, so its API-key proxy reaches a test upstream.
+const proxyUpstreamsEnv = "GAIA_TEST_PROXY_UPSTREAMS"
+
 func TestMain(m *testing.M) {
 	if os.Getenv(runMainEnv) == "1" {
 		if os.Getenv(allowTailnetEnv) != "1" {
@@ -49,6 +53,13 @@ func TestMain(m *testing.M) {
 				fmt.Fprintln(os.Stderr, tailnetTrapMsg)
 				os.Exit(tailnetTrapCode)
 				return nil, nil
+			}
+		}
+		if v := os.Getenv(proxyUpstreamsEnv); v != "" {
+			proxyUpstreams = map[string]string{}
+			for _, kv := range strings.Split(v, ",") {
+				name, u, _ := strings.Cut(kv, "=")
+				proxyUpstreams[name] = u
 			}
 		}
 		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))

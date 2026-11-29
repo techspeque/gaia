@@ -22,6 +22,7 @@ import (
 	"github.com/techspeque/gaia/internal/logging"
 	gnet "github.com/techspeque/gaia/internal/net"
 	"github.com/techspeque/gaia/internal/node"
+	"github.com/techspeque/gaia/internal/proxy"
 	"github.com/techspeque/gaia/internal/sock"
 	"github.com/techspeque/gaia/internal/store"
 )
@@ -40,6 +41,12 @@ func refuseDaemon(role, goos string, stderr io.Writer) bool {
 // tailnetJoin is internal/net.Join. The start path calls it only with
 // --tailnet; tests replace it to prove that.
 var tailnetJoin = gnet.Join
+
+// proxyUpstreams overrides the API-key proxy's upstream base URL per
+// provider name (proxy.Routes). It is nil in every real run, so each
+// provider is reached at its own upstream; tests set it to reach a test
+// upstream from a child daemon.
+var proxyUpstreams map[string]string
 
 // tailnetPort is the tailnet HTTPS port of the host API.
 const tailnetPort = 443
@@ -184,10 +191,18 @@ func runHost(args []string, stderr io.Writer, goos string) int {
 		log.Error("cannot open the credential store", "err", err)
 		return 1
 	}
+	var routes []proxy.Route // nil: proxy.DefaultRoutes()
+	if proxyUpstreams != nil {
+		if routes, err = proxy.Routes(core.Providers, proxyUpstreams); err != nil {
+			log.Error("cannot build the proxy's routes", "err", err)
+			return 1
+		}
+	}
 	router := &sessionRouter{}
 	srv := host.New(st, host.Options{Version: version, Logger: log, Allowlist: tc.allow,
 		HeartbeatInterval: *beat, MissedHeartbeats: *missed, Nodes: router,
-		Name: name, Credentials: vault, KeyFile: keyFile, Registrar: redactor, LendWait: *lendWait})
+		Name: name, Credentials: vault, KeyFile: keyFile, Registrar: redactor, LendWait: *lendWait,
+		ProxyRoutes: routes})
 	openCredentials(ctx, srv, keyFile, log)
 	if *withNode {
 		mgr, local, fwd, err := openSessions(ctx, state, name, srv, redactor, srv.LocalProxyFor(node.LocalIdentity), log)

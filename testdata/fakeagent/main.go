@@ -32,6 +32,8 @@
 //	               POST "{}" to $BASEVAR followed by PATH with "Authorization: Bearer
 //	               $KEYVAR" and write "call=STATUS BODY" on one line (newlines in
 //	               the answer's body as spaces), or "call=error" when no answer came
+//	save:NAME:PATH write the value of $NAME to the file PATH (mode 0600), and
+//	               nothing to the output
 //	exit:N         exit with code N
 //
 // "\n" in TEXT is a newline. With no exit step it exits 0.
@@ -56,7 +58,10 @@
 //	               "login=none", and "login-sha=HEX" (the first 12 hex digits
 //	               of its SHA-256, "none" without one); with GAIA_FAKE_REWRITE=1
 //	               store the login with "-r" appended, as a client refreshing
-//	               it would; then run STEPS. TEXT is ignored.
+//	               it would; with OPENAI_API_KEY set and the openai provider's
+//	               baseURL in OPENCODE_CONFIG_CONTENT, make the model request
+//	               it would: the step call to BASEURL/chat/completions with the
+//	               key; then run STEPS. TEXT is ignored.
 //
 // Arguments starting with "--" are ignored, in every argv. Any other argv
 // runs its steps as usual.
@@ -66,6 +71,7 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -199,6 +205,14 @@ func main() {
 			fail("kill: still alive after SIG%s", arg)
 		case "call":
 			call(arg)
+		case "save":
+			name, path, ok := strings.Cut(arg, ":")
+			if !ok {
+				fail("save: want NAME:PATH, got %q", arg)
+			}
+			if err := os.WriteFile(path, []byte(os.Getenv(name)), 0o600); err != nil {
+				fail("save: %v", err)
+			}
 		case "exit":
 			os.Exit(atoi(arg))
 		default:
@@ -246,9 +260,36 @@ func opencodeArgs(args []string) []string {
 		if len(steps) > 0 {
 			steps = steps[1:] // TEXT
 		}
-		return append([]string{"oc-login"}, steps...)
+		pre := []string{"oc-login"}
+		if base := opencodeBaseURL(); base != "" && os.Getenv("OPENAI_API_KEY") != "" {
+			_ = os.Setenv(ocBaseVar, base)
+			pre = append(pre, "call:"+ocBaseVar+":OPENAI_API_KEY:/chat/completions")
+		}
+		return append(pre, steps...)
 	}
 	return rest(0)
+}
+
+// ocBaseVar carries the base URL a fake opencode read from its
+// configuration to its call step.
+const ocBaseVar = "GAIA_FAKE_OPENAI_BASE_URL"
+
+// opencodeBaseURL is the openai provider's baseURL in
+// OPENCODE_CONFIG_CONTENT, or "".
+func opencodeBaseURL() string {
+	var cfg struct {
+		Provider struct {
+			OpenAI struct {
+				Options struct {
+					BaseURL string `json:"baseURL"`
+				} `json:"options"`
+			} `json:"openai"`
+		} `json:"provider"`
+	}
+	if json.Unmarshal([]byte(os.Getenv("OPENCODE_CONFIG_CONTENT")), &cfg) != nil {
+		return ""
+	}
+	return cfg.Provider.OpenAI.Options.BaseURL
 }
 
 // ocLoginPath is where the fake opencode keeps its login.
