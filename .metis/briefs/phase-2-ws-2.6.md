@@ -132,6 +132,7 @@ Design decisions:
   - internal/node/opencode_confirm_test.go
   - cmd/gaia/node.go
   - cmd/gaia/daemon.go
+  - cmd/gaia/sessions.go
   - cmd/gaia/opencode_test.go
   - testdata/fakeagent/main.go
   - docs/agents.md
@@ -200,7 +201,7 @@ Design decisions:
 
 ## Report
 
-Confirmation: recorded in `docs/agents.md` by the Human (commit 7716cae);
+Confirmation: recorded in `docs/agents.md` by hand, outside the coder session, at the Human's request (commit 7716cae);
 every assumption the slice builds on held. It showed `--standalone` is
 needed on every command, so `ImportArgv`/`ExportArgv` carry it too, and
 that all four XDG base directories must be private.
