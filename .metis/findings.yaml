@@ -462,6 +462,9 @@ findings:
       severity: P2
       category: security
       finding: internal/host/proxy.go:154 — Profile removal can commit after the session loan is recorded but before CreateSessionToken inserts its token. DeleteProfile revokes only existing tokens, and Authorize never checks the profile, so the newly inserted token remains usable after removal. Deterministic reproduction removed claude-api during token registration before insertion; the subsequent tailnet proxy request returned 200 and reached the upstream. Make issuance atomic with the relevant profile/lifecycle validity checks and revocation, or otherwise prevent tokens issued across removal from authorizing; add a regression test for this interleaving.
-      status: open
+      status: resolved
+      resolved_by: commit 25f828e4b45a; test TestProxyRemovalDuringIssue; 25f828e
       cycle: 1
       file: internal/host/proxy.go
+      commit: 25f828e4b45ae98109bbcb1e2d42dd2a1566e80b
+      evidence: test TestProxyRemovalDuringIssue
