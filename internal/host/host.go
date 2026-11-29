@@ -257,7 +257,7 @@ func (s *Server) patterns(socket bool) *patternMux {
 	s.credentialRoutes(mux, socket)
 	s.profileRoutes(mux)
 	s.usageRoutes(mux)
-	mux.HandleFunc("/",func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, core.NewError(core.CodeNotFound, "no such endpoint"))
 	})
 	return mux
