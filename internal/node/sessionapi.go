@@ -133,10 +133,13 @@ func (l *LocalSessions) StartSession(ctx context.Context, r core.NodeStartReques
 		return nodeSession(info), nil
 	}
 	if info.ID.IsZero() {
-		if _, gerr := l.Manager.Get(r.ID); spec.APIKey && gerr != nil {
-			// Nothing was recorded: no end will release the hold. (A start
-			// of an id the node already runs leaves that session's hold.)
-			l.Forwarder.Release(r.ID)
+		if spec.APIKey {
+			// Nothing was recorded: no end will release the hold. Only a
+			// live API-key session of the id keeps it; one that ended has
+			// released its own, and any other never had one.
+			if cur, gerr := l.Manager.Get(r.ID); gerr != nil || !cur.APIKey || cur.State.Terminal() {
+				l.Forwarder.Release(r.ID)
+			}
 		}
 		return core.NodeSession{}, err
 	}

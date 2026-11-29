@@ -594,3 +594,57 @@ func TestLocalSessionsAPIKeyHoldFails(t *testing.T) {
 		t.Errorf("subscription output:\n%s", out)
 	}
 }
+
+// An API-key start of an id the node already has is a conflict that keeps
+// the hold only of a live API-key session of that id: a retry of one that
+// ended, or of a session not lent a key, leaves no listener (f-041).
+func TestLocalSessionsAPIKeyDuplicateHold(t *testing.T) {
+	f := &Forwarder{Dir: t.TempDir(), Upstream: &recordingUpstream{}}
+	t.Cleanup(f.Close)
+	cfg := baseConfig(newRoot(t), nil)
+	cfg.APIKeys = f
+	m := openManager(t, cfg)
+	l := &LocalSessions{Manager: m, WorkDir: t.TempDir(), Forwarder: f, Env: func() []string { return []string{"PATH=" + os.Getenv("PATH")} }}
+	claude := claudeAgent(t)
+	start := func(id core.SessionID, p *core.NodeProfile, argv ...string) error {
+		_, err := l.StartSession(ctxT(t), core.NodeStartRequest{
+			ID: id, Mode: core.SessionHeadless, Profile: p, Argv: append([]string{claude, "-p", "x"}, argv...),
+		})
+		return err
+	}
+	conflict := func(name string, err error) {
+		t.Helper()
+		if !errors.Is(err, core.NewError(core.CodeConflict, "")) {
+			t.Fatalf("%s: %v, want a conflict", name, err)
+		}
+	}
+
+	// Live: the duplicate leaves the running session's hold.
+	live := newID(t)
+	if err := start(live, apiKeyProfile(core.SurfaceClaudeCode, "anthropic"), "sleep:2s"); err != nil {
+		t.Fatal(err)
+	}
+	conflict("live", start(live, apiKeyProfile(core.SurfaceClaudeCode, "anthropic")))
+	if f.Addr() == nil {
+		t.Fatal("the duplicate released a live session's hold")
+	}
+	waitState(t, m, live, core.SessionExited)
+	waitFor(t, "the forwarder to close", func() bool { return f.Addr() == nil })
+
+	// Ended: the retry is refused and its new hold released.
+	conflict("ended", start(live, apiKeyProfile(core.SurfaceClaudeCode, "anthropic")))
+	if a := f.Addr(); a != nil {
+		t.Errorf("a refused retry of an ended session left the forwarder listening on %s", a)
+	}
+
+	// Not lent a key: the API-key duplicate releases its hold.
+	sub := newID(t)
+	if err := start(sub, subscriptionProfile(), "sleep:2s"); err != nil {
+		t.Fatal(err)
+	}
+	conflict("subscription", start(sub, apiKeyProfile(core.SurfaceClaudeCode, "anthropic")))
+	if a := f.Addr(); a != nil {
+		t.Errorf("an API-key duplicate of a subscription session left the forwarder listening on %s", a)
+	}
+	waitState(t, m, sub, core.SessionExited)
+}

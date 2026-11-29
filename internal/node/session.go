@@ -226,7 +226,8 @@ func (l *loginRecord) pending() bool { return l != nil && l.Step != loginReturne
 // ExitCode is the agent's exit code, 128+N for death by signal N, when
 // known; Signal names that signal. PID is the agent's, SupervisorPID its
 // supervisor's; either is 0 while unknown. Repo and Branch are the
-// session's checkout, "" for none; Sync is its after-session push.
+// session's checkout, "" for none; Sync is its after-session push. APIKey
+// marks a session lent an API key (StartSpec.APIKey).
 type SessionInfo struct {
 	ID            core.SessionID
 	Mode          core.SessionMode
@@ -240,6 +241,7 @@ type SessionInfo struct {
 	EndedAt       *time.Time
 	ExitCode      *int
 	Signal        string
+	APIKey        bool
 }
 
 // record is a session's session.json: everything the manager knows about
@@ -282,7 +284,7 @@ func (r *record) info() SessionInfo {
 		ID: r.SessionID, Mode: r.Mode, Argv: slices.Clone(r.Argv), State: r.State,
 		Repo: r.Repo, Branch: r.Branch, Sync: r.Sync,
 		PID: r.PID, SupervisorPID: r.SupervisorPID, StartedAt: r.StartedAt,
-		EndedAt: r.EndedAt, ExitCode: r.ExitCode, Signal: r.Signal,
+		EndedAt: r.EndedAt, ExitCode: r.ExitCode, Signal: r.Signal, APIKey: r.APIKey,
 	}
 }
 
