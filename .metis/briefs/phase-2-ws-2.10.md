@@ -168,4 +168,36 @@ None.
 
 ## Report
 
-Filled at implementation.
+- Added: `cmd/gaia/sweep_test.go` (`sweepFor`, `psSampler`,
+  `TestSecretSweep`, `TestSecretSweepReportsALeak`); `docs_test.go`
+  (`identifierPatterns`, `TestDocsHoldNoRealIdentifiers`);
+  `docs/providers.md`.
+- Changed: `cmd/gaia/daemon.go` `proxyUpstreams` (nil in real runs) passed
+  to `proxy.Routes`; `cmd/gaia/daemon_test.go` `TestMain` sets it from
+  `GAIA_TEST_PROXY_UPSTREAMS`; `cmd/gaia/metis_test.go`
+  `metisAgent`, `metisClients`, `newMetisProjectWith` (the Phase 1
+  `newMetisProject` delegates, launch line unchanged), `startTailnetPair`,
+  `usageUpstream`, `TestMetisAutoProfiles`; `testdata/metis-agent.sh`
+  client prologue; `testdata/fakeagent` `save:` step and fake `opencode
+  run`'s model request; README "Running Metis agents on a node" (profile
+  examples for subscriptions and API keys, no sign-in on nodes); SECURITY.md
+  "Credentials". `docs/agents.md` not changed.
+- Checks: `go test -tags ts_omit_peerapiserver -count=1 -v -run
+  'TestMetisAutoProfiles|TestSecretSweep' ./cmd/gaia/` — both subtests and
+  both sweep tests ran and passed (metis 0.0.25 on PATH);
+  `TestDocsHoldNoRealIdentifiers` passes; `metis verify --post` ALL GREEN.
+- Decisions: the sweep plants an OpenAI key besides the Anthropic one so
+  the opencode API-key session has a credential; both sessions' tokens are
+  swept. The passphrase is set with `gaia unlock --set-passphrase` without
+  a host restart (the restart path is 2.3's `TestCredsPassphraseEndToEnd`).
+  Unit files are written through `runService` on the fake platform for
+  host and node, linux and darwin, with every secret in the environment.
+  No existing docs pattern check existed; the patterns are the identifier
+  shapes the tests plant.
+- Links in `docs/providers.md`: only the Claude Code legal page was
+  fetched (it links the anthropic.com/legal pages used); the OpenAI,
+  OpenRouter, Groq and Mistral URLs were not fetched in this session.
+- Observation (outside scope, pre-existing): a daemon started with
+  `GAIA_AUTHKEY`/`TS_AUTHKEY` in its environment passes it on to sessions
+  (`internal/node` removes only provider variables), so the agent can read
+  it; whether scrollback redacts it was not checked.
