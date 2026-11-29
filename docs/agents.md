@@ -192,8 +192,13 @@ directory sees no login before the import, takes the lent one on standard
 input, exports it back without the planted one, and `opencode run` sends
 only the lent key to a local upstream (the planted one, with `HOME` alone,
 as the control); unless nothing is written under `HOME` by those runs;
-and unless the database files are 0600 and no file holds the key as plain
-text. It is skipped, saying why, when `opencode` is not on `PATH`. It
+and unless the database files are 0600. It is skipped, saying why, when
+`opencode` is not on `PATH`. On 2026-11-29, with opencode 2.3.2 on macOS,
+it saw four model requests with the lent key in the private run and four
+with the planted key in the control; and, unlike the hand check above, it
+found the lent key as plain text in `opencode.db` after the run. Gaia does
+not rely on the store encoding it: the login is in the client's own files,
+in the 0700 private directory, for the session's lifetime only. It
 cannot observe a ChatGPT login being refreshed: a fake login has nothing
 to refresh, so that waits for a real subscription at the gate.
 

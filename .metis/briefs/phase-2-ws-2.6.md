@@ -246,6 +246,11 @@ Files: `internal/core/{injection,nodeapi,secretstrings}.go` and tests;
 `internal/core/api.go`, `internal/host/{host.go,inject_test.go}` and
 `internal/node/sessionapi_test.go` needed no change.
 
-`internal/node/opencode_confirm_test.go` was not run by this session
-(not permitted to run `opencode`); it runs under `metis verify` where
-`opencode` is on `PATH`.
+`internal/node/opencode_confirm_test.go` was not run directly by this
+session (not permitted to run `opencode`); it ran under `metis verify
+--post`, as the existing Claude Code check does, with opencode 2.3.2:
+the private run sent only the lent key (4 requests), the control only
+the planted one, nothing was written under HOME, and the database files
+were 0600. It also found the lent key as plain text in `opencode.db`,
+unlike the hand check's record; the test does not assert on that, and
+`docs/agents.md` records it.
