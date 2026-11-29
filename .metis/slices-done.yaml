@@ -464,3 +464,22 @@ slices:
       reviewed: true
       review_cycles: 1
       created: ""
+    - id: phase-1-gate
+      title: 'Phase 1 gate: composed-system validation'
+      type: gate
+      priority: p2
+      risk: high
+      coder: claude-code/opus-5-5
+      reviewer: codex/gpt-6-astra
+      plan: .metis/plans/phase-1-plan.md
+      plan_section: Phase Gate
+      coded: false
+      reviewed: false
+      review_cycles: 0
+      notes: 'removed: Removed by the Human on 2026-11-29: the Phase 2 gate validates Phase 1 and Phase 2 in one run (its plan section carries every Phase 1 scenario), so a separate Phase 1 gate brief, review and close would only cost time and tokens.'
+      removed: true
+      created: ""
+      waiting:
+        reason: 'Deferred by the Human on 2026-11-28: Phase 2 (credentials) is built first, so the gate''s real-agent scenario runs with credentials from Gaia; the gate runs after Phase 2''s workstreams'
+        since: "2026-11-28T16:37:41Z"
+        human: true
