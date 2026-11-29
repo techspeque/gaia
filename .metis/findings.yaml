@@ -468,3 +468,12 @@ findings:
       file: internal/host/proxy.go
       commit: 25f828e4b45ae98109bbcb1e2d42dd2a1566e80b
       evidence: test TestProxyRemovalDuringIssue
+    - id: f-041
+      date: "2026-11-29"
+      slice: phase-2-ws-2.8
+      severity: P2
+      category: behavior
+      finding: 'internal/node/sessionapi.go:136 — Retrying an API-key start with an ended session ID calls Forwarder.Hold before Manager.Start rejects the duplicate; cleanup skips Release because Manager.Get succeeds even for a terminal record, leaving a TCP listener indefinitely with no live API-key sessions, contrary to brief lines 130 and 173-175. Reproduced by TestReviewAPIKeyRejectedDuplicateLeavesNoListener using an external Go overlay: start, await exit and listener closure, repeat the same request, observe conflict plus an open listener. Preserve an existing live API-key hold only; release newly acquired holds on rejected starts for terminal or non-API-key records, and add regression coverage.'
+      status: open
+      cycle: 1
+      file: internal/node/sessionapi.go
