@@ -116,9 +116,12 @@ agent printed.
    setup-token` token, revoke it in your Claude account; for a ChatGPT
    login, sign out of the sessions in your OpenAI account).
 2. Put the new one in with `gaia creds rotate NAME` (standard input or
-   the prompt). Every later session gets the new secret; a session already
-   running keeps what it was lent until it ends, so stop it with `gaia
-   stop` if it must not.
+   the prompt). Every later session gets the new secret. A running
+   API-key session uses the new key from its next request: the proxy reads
+   the stored key on each one. Rotating a key does not revoke the
+   session's own token, so that session keeps working; stop it with `gaia
+   stop` if it must not. A running subscription session keeps the login
+   it was lent until it ends; stop it with `gaia stop` if it must not.
 3. Or remove it with `gaia creds remove NAME` (after taking it out of
    every profile's pool). A running API-key session's next request is
    refused at once.
