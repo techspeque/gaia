@@ -33,7 +33,7 @@ var identifierPatterns = []identifierPattern{
 		func(m string) bool { return exampleEmail.MatchString(m) }},
 	{"Anthropic or OpenAI key", regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}`), nil},
 	{"tailnet auth key", regexp.MustCompile(`\btskey-[a-z]+-[A-Za-z0-9_-]{8,}`), nil},
-	{"GitHub token", regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{20,}`), nil},
+	{"GitHub token", regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{16,}`), nil},
 	{"AWS access key", regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), nil},
 }
 
@@ -82,6 +82,11 @@ func TestDocsHoldNoRealIdentifiers(t *testing.T) {
 		{"OPENAI_API_KEY=sk-proj-4fG7hJ2kL9mN3pQ8rS1t", true},
 		{"GAIA_AUTHKEY=tskey-auth-kQ7xT2mN9pR4", true},
 		{"ghp_0123456789abcdefghijABCDEFGHIJ", true},
+		{"ghp_0123456789abcdef", true},
+		{"gho_0123456789abcdefg", true},
+		{"ghs_0123456789abcdefgh", true},
+		{"ghu_0123456789abcdefghi", true},
+		{"ghp_0123456789abcde", false},
 		{"AKIAIOSFODNN7EXAMPLE", true},
 		{"GAIA_AUTHKEY=tskey-auth-… gaia host --tailnet --allow you@example.com", false},
 		{"gaia run --node gaia-studio --profile claude-max", false},
