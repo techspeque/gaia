@@ -127,6 +127,44 @@ func TestSessionTokenRevocation(t *testing.T) {
 	}
 }
 
+// TestSessionTokenNotIssuedAcrossRemoval: a token for a session whose
+// profile or credential was removed after its loan, or that has ended, is
+// refused and nothing is stored (f-040).
+func TestSessionTokenNotIssuedAcrossRemoval(t *testing.T) {
+	ctx := context.Background()
+	for name, remove := range map[string]func(t *testing.T, s *Store){
+		"profile removed": func(t *testing.T, s *Store) {
+			p, err := s.GetProfileByName(ctx, "api")
+			wantNil(t, err)
+			wantNil(t, s.DeleteProfile(ctx, p.ID))
+		},
+		"credential removed": func(t *testing.T, s *Store) {
+			p, err := s.GetProfileByName(ctx, "api")
+			wantNil(t, err)
+			wantNil(t, s.DeleteProfile(ctx, p.ID))
+			wantNil(t, s.DeleteCredential(ctx, credID(4)))
+		},
+		"session ended": func(t *testing.T, s *Store) {
+			wantNil(t, s.SetSessionExit(ctx, sessionID(1), SessionExit{State: core.SessionFailed, EndedAt: t0.Add(time.Hour)}))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := mustOpen(t, stateDir(t))
+			fixture(t, s)
+			wantNil(t, s.CreateProfile(ctx, testProfile(1, "api", core.SurfaceClaudeCode, credID(4))))
+			sess := testSession(1)
+			sess.Profile = "api"
+			mustLend(t, s, sess, []LoanCandidate{{ID: credID(4)}})
+			remove(t, s)
+			wantCode(t, s.CreateSessionToken(ctx, SessionToken{
+				Hash: tokenHash(1), SessionID: sess.ID, CredentialID: credID(4), CreatedAt: sess.StartedAt,
+			}), core.CodeConflict)
+			_, err := s.SessionTokenByHash(ctx, tokenHash(1))
+			wantCode(t, err, core.CodeNotFound)
+		})
+	}
+}
+
 // TestDeleteCredentialRevokesItsTokens: a credential no pool names, whose
 // session token is still live, takes the token with it.
 func TestDeleteCredentialRevokesItsTokens(t *testing.T) {

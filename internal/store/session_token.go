@@ -35,18 +35,60 @@ type TokenGrant struct {
 
 // CreateSessionToken records t, which must name a session and a
 // credential. A missing session is core.CodeNotFound; a hash already
-// stored is core.CodeConflict.
+// stored is core.CodeConflict. The session's validity is checked in the
+// same transaction as the insert, so a token is never stored across a
+// removal that would have revoked it: a session that has ended, whose
+// profile is removed, or whose credential is removed is core.CodeConflict
+// and nothing is written.
 func (s *Store) CreateSessionToken(ctx context.Context, t SessionToken) error {
 	if t.SessionID.IsZero() || t.CredentialID.IsZero() || t.CreatedAt.IsZero() {
 		return core.NewError(core.CodeInvalidArgument, "a session token needs a session, a credential and a creation time")
 	}
-	_, err := s.w.ExecContext(ctx,
+	tx, err := s.w.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var (
+		profile sql.NullString
+		ended   sql.NullInt64
+	)
+	err = tx.QueryRowContext(ctx, `SELECT profile, ended_at FROM sessions WHERE id = ?`, t.SessionID.String()).
+		Scan(&profile, &ended)
+	if errors.Is(err, sql.ErrNoRows) {
+		return sessionNotFound(t.SessionID)
+	}
+	if err != nil {
+		return err
+	}
+	if ended.Valid {
+		return core.NewError(core.CodeConflict, "the session has ended; no session token is issued")
+	}
+	if profile.Valid {
+		var one int
+		err = tx.QueryRowContext(ctx, `SELECT 1 FROM profiles WHERE name = ?`, profile.String).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			return core.NewError(core.CodeConflict, "the session's profile is removed; no session token is issued")
+		}
+		if err != nil {
+			return err
+		}
+	}
+	var one int
+	err = tx.QueryRowContext(ctx, `SELECT 1 FROM credentials WHERE id = ?`, t.CredentialID.String()).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return core.NewError(core.CodeConflict, "the session's credential is removed; no session token is issued")
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx,
 		`INSERT INTO session_tokens (token_hash, session_id, credential_id, created_at, expires_at)
 		 VALUES (?, ?, ?, ?, ?)`,
 		t.Hash[:], t.SessionID.String(), t.CredentialID.String(), t.CreatedAt.UnixNano(), nullTime(t.ExpiresAt))
 	switch {
 	case err == nil:
-		return nil
+		return tx.Commit()
 	case isForeignKeyViolation(err):
 		return sessionNotFound(t.SessionID)
 	case isPrimaryKeyViolation(err):

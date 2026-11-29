@@ -297,6 +297,50 @@ func TestProxyRemoval(t *testing.T) {
 	e.noPlanted(t, "host log", e.env.log.Bytes(), tok)
 }
 
+// removingRegistrar removes a profile when a session token is registered,
+// between the loan and the token's insert (f-040), and keeps the token.
+type removingRegistrar struct {
+	core.SecretRegistrar
+	remove func()
+	tok    string
+}
+
+func (r *removingRegistrar) Register(v core.Secret) {
+	r.SecretRegistrar.Register(v)
+	if r.tok == "" && proxy.WellFormed(v.Reveal()) {
+		r.tok = v.Reveal()
+		r.remove()
+	}
+}
+
+// TestProxyRemovalDuringIssue: a profile removed after a session's loan
+// but before its token is stored leaves no token that authorizes: the start
+// fails and the token is refused (f-040).
+func TestProxyRemovalDuringIssue(t *testing.T) {
+	ctx := context.Background()
+	e := newProxyEnv(t)
+	reg := &removingRegistrar{SecretRegistrar: e.s.opts.Registrar}
+	reg.remove = func() {
+		if _, err := e.s.RemoveProfile(ctx, "claude-api", "test"); err != nil {
+			t.Error(err)
+		}
+	}
+	e.s.opts.Registrar = reg
+	if _, _, err := e.s.startSession(ctx, profileReq("claude-api")); err == nil {
+		t.Error("a start whose profile was removed during token issue succeeded")
+	}
+	if reg.tok == "" {
+		t.Fatal("no token was issued")
+	}
+	if code, body := e.call(t, e.h, addrA, "/anthropic", "x-api-key", reg.tok); code != http.StatusUnauthorized {
+		t.Errorf("token issued across the profile's removal: %d %s", code, body)
+	}
+	if n := e.up.count(); n != 0 {
+		t.Errorf("the upstream got %d requests", n)
+	}
+	e.noPlanted(t, "host log", e.env.log.Bytes(), reg.tok)
+}
+
 // TestProxySubscriptionHasNoToken: a subscription loan issues no token.
 func TestProxySubscriptionHasNoToken(t *testing.T) {
 	e := newProxyEnv(t)
