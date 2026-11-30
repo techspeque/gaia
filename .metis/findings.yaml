@@ -564,6 +564,9 @@ findings:
       severity: P2
       category: behavior
       finding: internal/node/clients.go:130 — The 10-second node lookup timeout equals the CLI request timeout (cmd/gaia/cli/client.go:26), which starts earlier. A registered node accepting HTTP but never answering makes gaia nodes clients exit 99 with context deadline exceeded and no rows; reproduced with TestReviewClientsUnresponsiveNode using a temporary Go overlay. — Give node lookup a shorter deadline than the enclosing CLI request, with response headroom, and add an end-to-end regression asserting exit 0 with an unavailable row for an unresponsive node.
-      status: open
+      status: resolved
+      resolved_by: commit 6b29e78945bb; test TestNodesClientsUnresponsiveNode; 6b29e78
       cycle: 1
       file: internal/node/clients.go
+      commit: 6b29e78945bb6711ded239bc6507a5fa3b5f39b9
+      evidence: test TestNodesClientsUnresponsiveNode
