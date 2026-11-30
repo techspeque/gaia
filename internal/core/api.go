@@ -6,8 +6,21 @@ import (
 )
 
 // APIVersion is the host HTTP API version this binary speaks. It changes
-// only on a breaking change to the API.
-const APIVersion = 1
+// only on a breaking change to the API. Version 2 adds the profile, and
+// its lent secret, to a node's start request; version 3 adds an API-key
+// session's provider and session token, served by the node's forwarder.
+const APIVersion = 3
+
+// CredentialsAPIVersion is the oldest node API version that takes a
+// profile in a start request. The host starts a profile session only on a
+// node registered at it or later.
+const CredentialsAPIVersion = 2
+
+// ForwarderAPIVersion is the oldest node API version that runs an API-key
+// session: it takes the session token and the provider (NodeProfile) and
+// serves the session through its 127.0.0.1 forwarder. The host starts an
+// API-key session only on a node registered at it or later.
+const ForwarderAPIVersion = 3
 
 // APIPrefix is the path prefix of every host API route.
 const APIPrefix = "/api/v1"
@@ -21,6 +34,12 @@ const VersionPath = APIPrefix + "/version"
 // HealthzPath answers whether the daemon is up. It is outside /api/v1 and
 // reveals nothing about the machine.
 const HealthzPath = "/healthz"
+
+// ProxyPrefix is where the host serves the API-key proxy, on its tailnet
+// listener only and outside /api/v1: a request is ProxyPrefix, a
+// provider's route, then the provider's own path, such as
+// /proxy/anthropic/v1/messages (ADR-0005).
+const ProxyPrefix = "/proxy"
 
 // HealthResponse is the body of GET /healthz. Status is always "ok".
 type HealthResponse struct {
@@ -106,11 +125,15 @@ const maxNodeNameLen = 63
 // ValidNodeName returns a CodeInvalidArgument error unless name has the
 // form of a DNS label: 1 to 63 of a-z, 0-9 and '-', not starting or ending
 // with '-'.
-func ValidNodeName(name string) error {
+func ValidNodeName(name string) error { return validLabel("node", name) }
+
+// validLabel returns a CodeInvalidArgument error, naming what as the kind
+// of name, unless name has the form of a DNS label (ValidNodeName).
+func validLabel(what, name string) error {
 	bad := func(reason string) error {
 		return &Error{
 			Code:    CodeInvalidArgument,
-			Message: "invalid node name " + quote(name) + ": " + reason,
+			Message: "invalid " + what + " name " + quote(name) + ": " + reason,
 			Details: map[string]string{"name": name},
 		}
 	}

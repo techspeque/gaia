@@ -49,8 +49,11 @@ func (c *Client) GetSession(ctx context.Context, id core.SessionID) (core.Sessio
 
 // StartSession connects, then asks the host to start req. A start with a
 // repository is bounded by ctx only: it includes readying the node's
-// checkout, and waiting for a session that holds it.
-func (c *Client) StartSession(ctx context.Context, req core.StartSessionRequest) (core.Session, error) {
+// checkout, and waiting for a session that holds it. A profile start that
+// finds no credential of its pool free is sent again asking the host to
+// wait for one, bounded by ctx and the host's setting; waiting, when not
+// nil, is told first, with a line for the caller.
+func (c *Client) StartSession(ctx context.Context, req core.StartSessionRequest, waiting func(msg string)) (core.Session, error) {
 	var r core.StartSessionResponse
 	if err := req.Validate(); err != nil {
 		return r.Session, err
@@ -63,6 +66,16 @@ func (c *Client) StartSession(ctx context.Context, req core.StartSessionRequest)
 		timeout = 0
 	}
 	_, err := c.send(ctx, c.httpClientTimeout(timeout), http.MethodPost, core.SessionsPath, req, &r)
+	var ce *core.Error
+	if req.Profile == "" || req.WaitCredential || !errors.As(err, &ce) || ce.Details[core.DetailCredentialBusy] != "true" {
+		return r.Session, err
+	}
+	if waiting != nil {
+		waiting(fmt.Sprintf("no credential of profile %s's pool (%s) is free; waiting up to %s for one",
+			req.Profile, ce.Details[core.DetailPool], ce.Details[core.DetailWait]))
+	}
+	req.WaitCredential = true
+	_, err = c.send(ctx, c.httpClientTimeout(0), http.MethodPost, core.SessionsPath, req, &r)
 	return r.Session, err
 }
 
@@ -161,8 +174,10 @@ func (m markWrites) Write(p []byte) (int, error) {
 
 // runUsage is the usage text of `gaia run`.
 const runUsage = `usage: gaia run --node NODE [--profile PROFILE] [--repo URL --branch BRANCH]
-                (--wait [--detach-on-interrupt] | --detach | --interactive) -- ARGV...
-  Starts ARGV on NODE, under the node user's environment; with a repo, in
+                (--wait [--detach-on-interrupt] | --detach | --interactive) [-- ARGV...]
+  Starts ARGV on NODE, under the node user's environment; with a profile,
+  lent a credential of the profile's pool (waiting for a free one), and
+  ARGV may be left out for the profile's default argv. With a repo, in
   the node's checkout of it at the remote branch's tip, pushed when the
   session ends. --wait acts as ARGV run here (launcher contract v1): its
   output on stdout, its exit code, codes 90-99 for Gaia's own failures, and
@@ -221,9 +236,9 @@ func Run(args []string, env Env) int {
 		return usage("one of --wait, --detach or --interactive is required")
 	case *detachOnInterrupt && !*wait:
 		return usage("--detach-on-interrupt needs --wait")
-	case i < 0:
+	case i < 0 && *profile == "":
 		return usage("put the agent's argv after --")
-	case len(argv) == 0:
+	case len(argv) == 0 && *profile == "":
 		return usage("nothing to run: argv after -- is empty")
 	}
 	mode := core.SessionHeadless
@@ -254,7 +269,9 @@ func Run(args []string, env Env) int {
 	if *wait {
 		return runWait(req, *detachOnInterrupt, env)
 	}
-	sess, err := env.Client.StartSession(context.Background(), req)
+	sess, err := env.Client.StartSession(context.Background(), req, func(msg string) {
+		fmt.Fprintln(env.Stderr, "gaia: "+msg)
+	})
 	if err != nil {
 		return env.Client.Fail(env.Stderr, err)
 	}

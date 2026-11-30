@@ -1,65 +1,79 @@
 # .metis/project.yaml — project configuration for Metis
 version: 1
 project:
-  name: gaia
-  integration_branch: feature/phase-1-sessions
-  release_branch: main
-  overview: OVERVIEW.md
+    name: gaia
+    integration_branch: feature/phase-2-credentials
+    release_branch: main
+    overview: OVERVIEW.md
 agents:
-  human:
-    surface: human
-    model: human
-    label: Human
-  claude-code/opus-5-5:
-    surface: claude-code
-    model: claude-opus-5-5
-    label: Claude Code (Opus 5.5)
-    launch: ["claude", "-p", "{prompt}", "--model", "{model}", "--permission-mode", "acceptEdits", "--allowedTools", "Bash(metis:*)", "Bash(git:*)", "Bash(go:*)", "Bash(make:*)"]
-  codex/gpt-6-astra:
-    surface: opencode
-    model: openai/gpt-6-astra
-    label: opencode (GPT-6 Astra)
-    launch:
-      - opencode
-      - run
-      - --model
-      - '{model}'
-      - '{prompt}'
+    claude-code/opus-5-5:
+        surface: claude-code
+        model: claude-opus-5-5
+        label: Claude Code (Opus 5.5)
+        launch:
+            - claude
+            - -p
+            - '{prompt}'
+            - --model
+            - '{model}'
+            - --permission-mode
+            - acceptEdits
+            - --allowedTools
+            - Bash(metis:*)
+            - Bash(git:*)
+            - Bash(go:*)
+            - Bash(make:*)
+            - Bash(claude:*)
+            - Bash(opencode:*)
+            - Bash(docker:*)
+    codex/gpt-6-astra:
+        surface: opencode
+        model: openai/gpt-6-astra
+        label: opencode (GPT-6 Astra)
+        launch:
+            - opencode
+            - run
+            - --model
+            - '{model}'
+            - '{prompt}'
+    human:
+        surface: human
+        model: human
+        label: Human
 routing:
-  review: codex/gpt-6-astra
+    review: codex/gpt-6-astra
+accuracy_rules:
+    - Run the installed claude or opencode only with a throwaway HOME, private configuration and data directories (CLAUDE_CONFIG_DIR; the four XDG_* variables and --standalone for opencode) and fake credentials. Never run opencode auth export, auth list or any login command against the real home directory, and never print a real stored credential.
 review_checklist:
-  - Behavioral correctness
-  - Security and authorization correctness
-  - Scope discipline (diff vs. the committed brief)
-  - Test sufficiency
-  - Architectural fit — no duplicated/hallucinated interfaces; matches ADRs
-  - Maintainability
+    - Behavioral correctness
+    - Security and authorization correctness
+    - Scope discipline (diff vs. the committed brief)
+    - Test sufficiency
+    - Architectural fit — no duplicated/hallucinated interfaces; matches ADRs
+    - Maintainability
 commands:
-  verify: make verify
+    verify: make verify
 commits:
-  prefixes:
-    - feat
-    - fix
-    - refactor
-    - docs
-    - test
-    - chore
-  require_slice_id: true
-  no_attribution: true
-  format: '{prefix}({slice_id}): {message}'
+    prefixes:
+        - feat
+        - fix
+        - refactor
+        - docs
+        - test
+        - chore
+    require_slice_id: true
+    no_attribution: true
+    format: '{prefix}({slice_id}): {message}'
 paths:
-  ledger: .metis/slices.yaml
-  archive: .metis/slices-done.yaml
-  briefs: .metis/briefs/
-  plans: .metis/plans/
-  adr: .metis/adr/
-  findings: .metis/findings.yaml
-  runs: .metis/runs/
-  interfaces: .metis/interfaces.txt
+    ledger: .metis/slices.yaml
+    archive: .metis/slices-done.yaml
+    briefs: .metis/briefs/
+    plans: .metis/plans/
+    adr: .metis/adr/
+    findings: .metis/findings.yaml
+    runs: .metis/runs/
+    interfaces: .metis/interfaces.txt
 auto:
-  mode: step
-  stop:
-    p1: false
-# Per phase and per risk, overriding auto.mode (metis mode sets these):
-# phases: { phase-9: auto, phase-10: manual }
-# by_risk: { high: step }
+    mode: step
+    stop:
+        p1: false

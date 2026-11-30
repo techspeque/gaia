@@ -89,10 +89,20 @@ func (c *Client) ReportSession(ctx context.Context, r core.SessionReport) error 
 	return c.post(ctx, core.SessionReportsPath, core.ReportSessionRequest{Report: r}, &res)
 }
 
-// post sends in as JSON to path and decodes a 2xx answer into out. A
-// non-2xx answer is the host's *core.Error.
+// ReturnLogin returns the login a session's client held at its end to the
+// host: Client is a node session manager's LoginReturner over the tailnet.
+// The host takes the node from the tailnet identity and accepts the login
+// only for a session of this node.
+func (c *Client) ReturnLogin(ctx context.Context, id core.SessionID, r core.LoginReturnRequest) (core.LoginReturnResponse, error) {
+	var res core.LoginReturnResponse
+	return res, c.post(ctx, core.SessionLoginPath(id), r, &res)
+}
+
+// post sends in as JSON to path, with MarshalWire for a value that carries
+// a secret (wireJSON), and decodes a 2xx answer into out. A non-2xx answer
+// is the host's *core.Error.
 func (c *Client) post(ctx context.Context, path string, in, out any) error {
-	body, err := json.Marshal(in)
+	body, err := wireJSON(in)
 	if err != nil {
 		return err
 	}
@@ -265,7 +275,7 @@ func Handler(forward http.Handler) http.Handler {
 	return mux
 }
 
-// Forwarder passes requests to the host at base unchanged, over transport.
+// SocketForwarder passes requests to the host at base unchanged, over transport.
 // When the host cannot be reached the answer is 503 with code unavailable
 // and a message naming hostName.
 //
@@ -274,7 +284,7 @@ func Handler(forward http.Handler) http.Handler {
 // host's response headers, and a failure says that the node is
 // re-establishing its connection, at what stage and for how long. A nil
 // link is always ready.
-func Forwarder(base *url.URL, transport http.RoundTripper, hostName string, link *Link, log *slog.Logger) http.Handler {
+func SocketForwarder(base *url.URL, transport http.RoundTripper, hostName string, link *Link, log *slog.Logger) http.Handler {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
@@ -327,7 +337,7 @@ func (e *recoveringError) message(host string, now time.Time) string {
 }
 
 // recoveringTransport bounds the wait for response headers while link is
-// not ready; see Forwarder.
+// not ready; see SocketForwarder.
 type recoveringTransport struct {
 	rt   http.RoundTripper
 	link *Link

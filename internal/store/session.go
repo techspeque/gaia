@@ -50,6 +50,16 @@ func (s *Store) CreateSession(ctx context.Context, sess Session) error {
 	if err := validateNewSession(sess); err != nil {
 		return err
 	}
+	return insertSession(ctx, s.w, sess)
+}
+
+// execer runs a statement: the writer, or a transaction on it.
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// insertSession inserts sess, already validated, with ex.
+func insertSession(ctx context.Context, ex execer, sess Session) error {
 	argv, err := json.Marshal(sess.Argv)
 	if err != nil {
 		return err
@@ -58,7 +68,7 @@ func (s *Store) CreateSession(ctx context.Context, sess Session) error {
 	if sess.Profile != "" {
 		profile = sess.Profile
 	}
-	_, err = s.w.ExecContext(ctx,
+	_, err = ex.ExecContext(ctx,
 		`INSERT INTO sessions (id, node_id, profile, repo_remote, branch, slice, mode, argv, state, started_at, sync)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		sess.ID.String(), sess.NodeID.String(), profile, sess.RepoRemote, sess.Branch, sess.Slice,
@@ -110,11 +120,13 @@ func (s *Store) UpdateSessionState(ctx context.Context, id core.SessionID, to co
 		return invalidSession(fmt.Sprintf("state %q is not a live session state; use SetSessionExit for an end", to))
 	}
 	return s.transitionSession(ctx, id, to, `UPDATE sessions SET state = ? WHERE id = ? AND state = ?`,
-		func(from core.SessionState) []any { return []any{string(to), id.String(), string(from)} })
+		func(from core.SessionState) []any { return []any{string(to), id.String(), string(from)} }, nil)
 }
 
 // SetSessionExit records the end of the session with id: its terminal
-// state, end time and exit code, in one write. A move the state table
+// state, end time and exit code, and the end of the credential loan it
+// holds if any (EndLoan) with the revocation of its session tokens, in one
+// write. A move the state table
 // forbids is a core.CodeConflict error and changes nothing; a missing
 // session is core.CodeNotFound.
 func (s *Store) SetSessionExit(ctx context.Context, id core.SessionID, e SessionExit) error {
@@ -134,6 +146,13 @@ func (s *Store) SetSessionExit(ctx context.Context, id core.SessionID, e Session
 		`UPDATE sessions SET state = ?, ended_at = ?, exit_code = ? WHERE id = ? AND state = ?`,
 		func(from core.SessionState) []any {
 			return []any{string(e.State), e.EndedAt.UnixNano(), code, id.String(), string(from)}
+		},
+		func(tx *sql.Tx) error {
+			if err := revokeSessionTokens(ctx, tx, id, e.EndedAt); err != nil {
+				return err
+			}
+			_, err := endLoan(ctx, tx, id, e.EndedAt)
+			return err
 		})
 }
 
@@ -177,11 +196,12 @@ func (s *Store) SetSessionSync(ctx context.Context, id core.SessionID, to core.S
 }
 
 // transitionSession reads the session's state and, if the state table
-// allows the move to to, runs update with args(from) in the same
-// transaction. The writer's transactions take the write lock at BEGIN, so
-// no other write lands between the read and the update.
+// allows the move to to, runs update with args(from), then after when it is
+// not nil, in the same transaction. The writer's transactions take the
+// write lock at BEGIN, so no other write lands between the read and the
+// update.
 func (s *Store) transitionSession(ctx context.Context, id core.SessionID, to core.SessionState,
-	update string, args func(from core.SessionState) []any) error {
+	update string, args func(from core.SessionState) []any, after func(*sql.Tx) error) error {
 	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -208,6 +228,11 @@ func (s *Store) transitionSession(ctx context.Context, id core.SessionID, to cor
 		return err
 	} else if n != 1 {
 		return fmt.Errorf("session %s: state changed during transition", id)
+	}
+	if after != nil {
+		if err := after(tx); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"sync"
@@ -34,6 +35,7 @@ const (
 	recordFile    = "session.json"
 	supervisorLog = "supervisor.log"
 	supervisorDir = "sv"
+	clientDir     = "client"
 	recordVersion = 1
 )
 
@@ -98,6 +100,45 @@ type ManagerConfig struct {
 	// Workspace holds the node's checkouts, for sessions started with a
 	// repository (ADR-0010). Nil: such a start is refused.
 	Workspace *repo.Workspace
+	// Name is the node's name. It names the node's directory of private
+	// login directories under the user runtime directory (LoginDir).
+	Name string
+	// RuntimeDir is the user runtime directory; "" takes XDG_RUNTIME_DIR.
+	RuntimeDir string
+	// Returner takes the login a session's client holds at the session's
+	// end (StartSpec.Login). Nil: the Reporter, when it is a LoginReturner;
+	// else a login waits in its directory until a manager has one.
+	Returner LoginReturner
+	// Registrar, when set, is given every string of a login exported from
+	// a session before anything else is done with it.
+	Registrar core.SecretRegistrar
+	// ClientEnv returns the base environment of a client's login export,
+	// KEY=VALUE; the variables a profile session never inherits
+	// (core.SessionRemovedEnvVars) are dropped from it. Default: os.Environ.
+	ClientEnv func() []string
+	// APIKeys, when set, holds the forwarder for the node's API-key
+	// sessions (StartSpec.APIKey): OpenManager reholds every live one a
+	// previous daemon started, and a session's end releases it.
+	APIKeys APIKeyHolds
+}
+
+// APIKeyHolds is the forwarder as the session manager drives it.
+// *Forwarder implements it.
+type APIKeyHolds interface {
+	// Rehold holds again a live API-key session a previous daemon started.
+	Rehold(id core.SessionID)
+	// Release lets go of an API-key session that ended.
+	Release(id core.SessionID)
+}
+
+// LoginReturner is the host as a node returns to it the login a session's
+// client held at the session's end (ADR-0003 rule 8). ReturnLogin returns
+// nil once the host has kept the login, if it changed, and ended the
+// session's loan. A *core.Error with code forbidden, invalid_argument,
+// not_found or conflict is a final refusal; any other error means the host
+// may not have it, and the login is returned again.
+type LoginReturner interface {
+	ReturnLogin(ctx context.Context, id core.SessionID, r core.LoginReturnRequest) (core.LoginReturnResponse, error)
 }
 
 // StartSpec is a session to start. Env and Secrets may hold secret values:
@@ -120,6 +161,23 @@ type StartSpec struct {
 	Env []string
 	// Secrets are values redacted from the scrollback.
 	Secrets []string
+	// ClientDir asks for the session's private client configuration
+	// directory (Manager.ClientDir): created empty at 0700 before the
+	// supervisor starts, removed when the session ends.
+	ClientDir bool
+	// ClientSubdirs are created empty at 0700 in the private client
+	// directory (ClientDir must be set), by name.
+	ClientSubdirs []string
+	// APIKey marks a session lent an API key, served by the node's
+	// forwarder: its record notes it (no secret), and its end releases
+	// the session from ManagerConfig.APIKeys.
+	APIKey bool
+	// Login, when set, is a subscription login the client keeps in a store
+	// of its own: imported into the session's private login directory
+	// (Manager.LoginDir) before the supervisor starts, exported and
+	// returned to the host when the session ends. Env must point the
+	// injection's store-directory variables into that directory.
+	Login *LoginSpec
 	// Rows and Cols are the initial terminal size of an interactive session.
 	Rows, Cols uint16
 	// Grace is how long a stop waits after SIGTERM; 0 means the default.
@@ -131,12 +189,45 @@ func (s StartSpec) Format(f fmt.State, _ rune) {
 	fmt.Fprintf(f, "node.StartSpec{id=%s mode=%s}", s.ID, s.Mode)
 }
 
+// LoginSpec is a login lent to a session through a private directory
+// (core.Injection.DirectoryForm): the surface, whose injection says how
+// the client imports and exports it, and the login.
+type LoginSpec struct {
+	Surface core.SurfaceName
+	Secret  core.Secret
+}
+
+// The steps of a session's private login directory, as its record notes
+// them, so a new daemon continues where the last one stopped.
+const (
+	loginCreated  = "created"  // the directory is being made and filled
+	loginImported = "imported" // the client took the login
+	loginExported = "exported" // the session ended and the client printed the login
+	loginReturned = "returned" // the host acknowledged it, or there was nothing to return
+)
+
+// loginRecord is a session's private login directory as its record notes
+// it. Client is the program the session runs, resolved, which imports and
+// exports the login. Ran is set once the session ran: only then may the
+// client have refreshed the login, and it is returned to the host.
+type loginRecord struct {
+	Dir     string           `json:"dir"`
+	Surface core.SurfaceName `json:"surface"`
+	Client  string           `json:"client"`
+	Ran     bool             `json:"ran,omitempty"`
+	Step    string           `json:"step"`
+}
+
+// pending reports whether l is a login not yet returned.
+func (l *loginRecord) pending() bool { return l != nil && l.Step != loginReturned }
+
 // SessionInfo is a session as the node knows it. Argv is redacted of the
 // session's secrets. EndedAt is nil until the session is terminal;
 // ExitCode is the agent's exit code, 128+N for death by signal N, when
 // known; Signal names that signal. PID is the agent's, SupervisorPID its
 // supervisor's; either is 0 while unknown. Repo and Branch are the
-// session's checkout, "" for none; Sync is its after-session push.
+// session's checkout, "" for none; Sync is its after-session push. APIKey
+// marks a session lent an API key (StartSpec.APIKey).
 type SessionInfo struct {
 	ID            core.SessionID
 	Mode          core.SessionMode
@@ -150,6 +241,7 @@ type SessionInfo struct {
 	EndedAt       *time.Time
 	ExitCode      *int
 	Signal        string
+	APIKey        bool
 }
 
 // record is a session's session.json: everything the manager knows about
@@ -180,6 +272,11 @@ type record struct {
 	Repo   string         `json:"repo,omitempty"`
 	Branch string         `json:"branch,omitempty"`
 	Sync   core.SyncState `json:"sync,omitempty"`
+	// Login is the session's private login directory, nil for none.
+	Login *loginRecord `json:"login,omitempty"`
+	// APIKey is set for a session lent an API key, which the node's
+	// forwarder serves while it lives. It holds no secret.
+	APIKey bool `json:"api_key,omitempty"`
 }
 
 func (r *record) info() SessionInfo {
@@ -187,7 +284,7 @@ func (r *record) info() SessionInfo {
 		ID: r.SessionID, Mode: r.Mode, Argv: slices.Clone(r.Argv), State: r.State,
 		Repo: r.Repo, Branch: r.Branch, Sync: r.Sync,
 		PID: r.PID, SupervisorPID: r.SupervisorPID, StartedAt: r.StartedAt,
-		EndedAt: r.EndedAt, ExitCode: r.ExitCode, Signal: r.Signal,
+		EndedAt: r.EndedAt, ExitCode: r.ExitCode, Signal: r.Signal, APIKey: r.APIKey,
 	}
 }
 
@@ -206,6 +303,15 @@ type Manager struct {
 	holds map[core.SessionID]*repo.Checkout
 	// finishing marks sessions whose after-session push is running.
 	finishing map[core.SessionID]bool
+	// returning marks sessions whose login export and return is running;
+	// loginWait holds a channel per session someone waits on, closed when
+	// its login is returned.
+	returning map[core.SessionID]bool
+	loginWait map[core.SessionID]chan struct{}
+	// loginRoot is where private login directories go, "" for the session
+	// directories (LoginDir); returner takes returned logins.
+	loginRoot string
+	returner  LoginReturner
 
 	kick   chan struct{} // wakes Run when a report is queued
 	ctx    context.Context
@@ -257,12 +363,32 @@ func OpenManager(ctx context.Context, cfg ManagerConfig) (*Manager, error) {
 		watching:  map[core.SessionID]bool{},
 		holds:     map[core.SessionID]*repo.Checkout{},
 		finishing: map[core.SessionID]bool{},
+		returning: map[core.SessionID]bool{},
+		loginWait: map[core.SessionID]chan struct{}{},
 		kick:      make(chan struct{}, 1),
 		ctx:       mctx, cancel: cancel,
+		returner: cfg.Returner,
 	}
+	if m.returner == nil {
+		m.returner, _ = cfg.Reporter.(LoginReturner)
+	}
+	rd := cfg.RuntimeDir
+	if rd == "" {
+		rd = os.Getenv("XDG_RUNTIME_DIR")
+	}
+	m.loginRoot = loginRoot(runtime.GOOS, rd, cfg.Name)
 	if err := m.load(); err != nil {
 		cancel()
 		return nil, err
+	}
+	// Live API-key sessions are held on the forwarder again before they
+	// are reconciled, so one found ended releases its hold.
+	if cfg.APIKeys != nil {
+		for _, id := range m.ids() {
+			if rec := m.recs[id]; rec.APIKey && !rec.State.Terminal() {
+				cfg.APIKeys.Rehold(id)
+			}
+		}
 	}
 	// The checkouts of live sessions are held again before anything else can
 	// take them: no start is served before OpenManager returns, so these
@@ -294,10 +420,21 @@ func OpenManager(ctx context.Context, cfg ManagerConfig) (*Manager, error) {
 	if err := m.makeRoom(0); err != nil {
 		log.Warn("scrollback over its total bound with only live sessions left", "err", err)
 	}
-	// Sessions that ended before their push ran, under the last daemon.
 	for _, rec := range m.recs {
+		// A session that ended under the last daemon, or while none ran,
+		// keeps no private client directory.
+		if rec.State.Terminal() {
+			m.removeClientDir(rec.SessionID)
+		}
+		// Sessions that ended before their push ran, under the last daemon.
 		if rec.State.Terminal() && rec.Sync == core.SyncPending {
 			m.startFinish(rec)
+		}
+		// The login directory of an ended session: removed once returned,
+		// else exported and returned now, or dropped if the session never
+		// ran.
+		if rec.State.Terminal() && rec.Login != nil {
+			m.endLogin(rec)
 		}
 	}
 	m.mu.Unlock()
@@ -404,6 +541,22 @@ func (m *Manager) SessionDir(id core.SessionID) string {
 
 func (m *Manager) dir(id core.SessionID) string { return filepath.Join(m.cfg.Dir, id.String()) }
 
+// ClientDir is the private client configuration directory of the session
+// with id (StartSpec.ClientDir), in its session directory. A profile
+// session's client keeps its configuration, and any login it makes, there
+// for the session's lifetime only (ADR-0003 rule 2).
+func (m *Manager) ClientDir(id core.SessionID) string {
+	return filepath.Join(m.cfg.Dir, id.String(), clientDir)
+}
+
+// removeClientDir removes the session's private client directory, if any:
+// the session has ended. Callers hold mu or own the session.
+func (m *Manager) removeClientDir(id core.SessionID) {
+	if err := os.RemoveAll(m.ClientDir(id)); err != nil {
+		m.log.Warn("cannot remove the session's private client directory", "session", id.String(), "err", err)
+	}
+}
+
 // List returns every session the node keeps, oldest first.
 func (m *Manager) List() []SessionInfo {
 	ids := m.ids()
@@ -504,6 +657,24 @@ func (m *Manager) Start(ctx context.Context, spec StartSpec) (SessionInfo, error
 			co.Release()
 		}
 	}
+	var (
+		in     core.Injection
+		client string
+	)
+	if spec.Login != nil {
+		var ok bool
+		in, ok = core.LookupInjection(spec.Login.Surface, core.KindSubscription)
+		if !ok || !in.DirectoryForm() {
+			release()
+			return SessionInfo{}, (&core.Error{Code: core.CodeInvalidArgument,
+				Message: fmt.Sprintf("surface %q takes no login in a private directory", spec.Login.Surface),
+			}).WithReason(core.ExitProfileRejected)
+		}
+		if client, err = resolveClient(spec.Argv[0], spec.Env, sspec.WorkDir); err != nil {
+			release()
+			return SessionInfo{}, err
+		}
+	}
 	payload, err := json.Marshal(sspec)
 	if err != nil {
 		release()
@@ -513,9 +684,15 @@ func (m *Manager) Start(ctx context.Context, spec StartSpec) (SessionInfo, error
 	rec := &record{
 		Version: recordVersion, SessionID: spec.ID, CreatedAt: now, Mode: spec.Mode,
 		Argv: redactArgv(spec.Argv, spec.Secrets), State: core.SessionStarting, StartedAt: now,
+		APIKey: spec.APIKey,
 	}
 	if co != nil {
 		rec.Repo, rec.Branch, rec.Sync = spec.Repo, spec.Branch, core.SyncPending
+	}
+	if spec.Login != nil {
+		// Noted before the directory exists, so a daemon that dies while
+		// making or filling it leaves a record that removes it.
+		rec.Login = &loginRecord{Dir: m.LoginDir(spec.ID), Surface: spec.Login.Surface, Client: client, Step: loginCreated}
 	}
 	dir := m.dir(spec.ID)
 
@@ -541,6 +718,24 @@ func (m *Manager) Start(ctx context.Context, spec StartSpec) (SessionInfo, error
 		_ = os.RemoveAll(dir)
 		return SessionInfo{}, err
 	}
+	if spec.ClientDir {
+		// Created after the record, so a daemon that dies here leaves a
+		// session whose end removes it.
+		if err := os.Mkdir(m.ClientDir(spec.ID), 0o700); err != nil {
+			m.mu.Unlock()
+			release()
+			_ = os.RemoveAll(dir)
+			return SessionInfo{}, fmt.Errorf("creating the session's private client directory: %w", err)
+		}
+		for _, sub := range spec.ClientSubdirs {
+			if err := os.Mkdir(filepath.Join(m.ClientDir(spec.ID), filepath.Base(sub)), 0o700); err != nil {
+				m.mu.Unlock()
+				release()
+				_ = os.RemoveAll(dir)
+				return SessionInfo{}, fmt.Errorf("creating the session's private client directory: %w", err)
+			}
+		}
+	}
 	m.recs[spec.ID] = rec
 	if co != nil {
 		m.holds[spec.ID] = co
@@ -548,14 +743,7 @@ func (m *Manager) Start(ctx context.Context, spec StartSpec) (SessionInfo, error
 	m.mu.Unlock()
 	hook("record-written")
 
-	pid, ready, err := m.spawn(dir, payload)
-	if err == nil && !ready.OK {
-		err = ready.Error
-		if ready.Error == nil {
-			err = core.NewError(core.CodeInternal, "the supervisor refused the session without a reason")
-		}
-	}
-	if err != nil {
+	failed := func(pid int, err error) (SessionInfo, error) {
 		end := time.Now().UTC().Round(0)
 		m.mu.Lock()
 		rec.SupervisorPID = pid
@@ -567,6 +755,23 @@ func (m *Manager) Start(ctx context.Context, spec StartSpec) (SessionInfo, error
 		m.releaseHold(spec.ID)
 		m.mu.Unlock()
 		return m.mustGet(spec.ID), err
+	}
+	if spec.Login != nil {
+		if err := m.importLogin(ctx, rec, in, spec); err != nil {
+			// The session never ran: its directory goes with its end.
+			return failed(0, err)
+		}
+	}
+
+	pid, ready, err := m.spawn(dir, payload)
+	if err == nil && !ready.OK {
+		err = ready.Error
+		if ready.Error == nil {
+			err = core.NewError(core.CodeInternal, "the supervisor refused the session without a reason")
+		}
+	}
+	if err != nil {
+		return failed(pid, err)
 	}
 	hook("ready")
 	m.mu.Lock()
@@ -798,7 +1003,10 @@ func (m *Manager) spawn(dir string, payload []byte) (int, supervise.Response, er
 
 // Stop stops the session with id and returns it once it has ended. A
 // session already terminal is returned as it is. A session whose
-// supervisor cannot be reached is returned lost with the error.
+// supervisor cannot be reached is returned lost with the error. An ended
+// session with a login to return is returned once the host has
+// acknowledged the login, or ctx is done: whoever stops it learns of the
+// end no sooner than the host gets the login (ADR-0003 rule 8).
 func (m *Manager) Stop(ctx context.Context, id core.SessionID) (SessionInfo, error) {
 	if _, err := m.Get(id); err != nil {
 		return SessionInfo{}, err
@@ -808,6 +1016,7 @@ func (m *Manager) Stop(ctx context.Context, id core.SessionID) (SessionInfo, err
 	rec := m.recs[id]
 	if rec == nil || rec.State.Terminal() {
 		m.mu.Unlock()
+		m.waitLogin(ctx, id)
 		return m.Get(id)
 	}
 	if !rec.StopRequested {
@@ -828,6 +1037,9 @@ func (m *Manager) Stop(ctx context.Context, id core.SessionID) (SessionInfo, err
 	}
 	if !info.State.Terminal() && stopErr != nil {
 		return info, stopErr
+	}
+	if info.State.Terminal() {
+		m.waitLogin(ctx, id)
 	}
 	return info, nil
 }
@@ -961,6 +1173,9 @@ func (m *Manager) transition(rec *record, to core.SessionState, code *int, signa
 	if to.Terminal() {
 		rec.ExitCode, rec.Signal, rec.EndedAt = code, signal, ended
 	}
+	if to == core.SessionRunning && rec.Login != nil {
+		rec.Login.Ran = true
+	}
 	m.queue(rec)
 	if err := writeRecord(m.dir(rec.SessionID), rec); err != nil {
 		m.log.Error("cannot persist the session record", "session", rec.SessionID.String(), "err", err)
@@ -975,6 +1190,13 @@ func (m *Manager) transition(rec *record, to core.SessionState, code *int, signa
 		m.releaseHold(rec.SessionID)
 	}
 	if to.Terminal() {
+		m.removeClientDir(rec.SessionID)
+		if rec.APIKey && m.cfg.APIKeys != nil {
+			m.cfg.APIKeys.Release(rec.SessionID)
+		}
+		if rec.Login.pending() {
+			m.endLogin(rec)
+		}
 		hook("ended")
 		if err := m.makeRoom(0); err != nil {
 			m.log.Warn("scrollback over its total bound with only live sessions left", "err", err)
@@ -1093,6 +1315,12 @@ func (m *Manager) flush(ctx context.Context) bool {
 				break
 			}
 			r := rec.Pending[0]
+			if r.State.Terminal() && rec.Login.pending() {
+				// The host learns of the end once it has the login: the
+				// end would release the loan (ADR-0003 rule 8).
+				m.mu.Unlock()
+				break
+			}
 			m.mu.Unlock()
 			err := m.cfg.Reporter.ReportSession(ctx, r)
 			if ctx.Err() != nil {
@@ -1205,6 +1433,9 @@ func (m *Manager) removeIfDone(rec *record) {
 	}
 	if rec.State.Terminal() && rec.Sync == core.SyncPending {
 		return // its push has yet to run
+	}
+	if rec.Login.pending() {
+		return // its login has yet to be returned
 	}
 	if err := os.RemoveAll(m.dir(rec.SessionID)); err != nil {
 		m.log.Warn("cannot remove the session directory", "session", rec.SessionID.String(), "err", err)

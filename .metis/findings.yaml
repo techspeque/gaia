@@ -384,3 +384,156 @@ findings:
       file: cmd/gaia/cli/wait.go
       commit: 11de2c9852036dcddb13d994d327a0c65899fb8d
       evidence: test TestWaitStalledLogStream
+    - id: f-034
+      date: "2026-11-28"
+      slice: phase-2-ws-2.1
+      severity: P3
+      category: protocol
+      finding: internal/core/secretwire.go:65 — SecretPayload.UnmarshalJSON accepts JSON null with no error and replaces the payload with an empty secret; internal/core/secretwire_test.go:147 explicitly permits this, contrary to the brief non-string refusal requirement (.metis/briefs/phase-2-ws-2.1.md:137). Request Validate rejects the empty value, so this is a wire-type contract deviation rather than an authentication bypass. Reject null with invalid_argument at decode and change the null test to require that error.
+      status: resolved
+      resolved_by: commit ea0e8c625a36; test TestSecretPayloadDecodeRefusals
+      cycle: 1
+      file: internal/core/secretwire.go
+      commit: ea0e8c625a36af1388e771fada8bd497c85dba49
+      evidence: test TestSecretPayloadDecodeRefusals
+    - id: f-035
+      date: "2026-11-28"
+      slice: phase-2-ws-2.2
+      severity: P3
+      category: behavior
+      finding: internal/creds/builtin.go:175 and :226 — Put with a zero ID or empty secret and Rotate with an empty secret return invalid_argument while locked, contrary to the brief requirement that every locked operation returns ErrLocked. Reproduced by TestReviewLockedInvalidInputs using a Go overlay; all three cases fail while making zero storage calls. Keep Register first, then check the locked state before input validation in both methods; add regression cases for these invalid inputs while locked.
+      status: resolved
+      resolved_by: commit 64f5ecd06c4b; test TestBuiltinLocked
+      cycle: 1
+      file: internal/creds/builtin.go
+      commit: 64f5ecd06c4b292b28ec0b6f3e7335833ca613b1
+      evidence: test TestBuiltinLocked
+    - id: f-036
+      date: "2026-11-28"
+      slice: phase-2-ws-2.3
+      severity: P2
+      category: security
+      finding: 'cmd/gaia/cli/creds.go:108 — parseInterleaved resumes flag parsing after flag.Parse consumes --: gaia creds rotate -- k -PLANTED-review-secret prints the secret in an unknown-flag diagnostic instead of refusing the extra positional argument without echo as the brief requires — Preserve end-of-options state and refuse extra positional arguments without their values; add a regression for a dash-prefixed secret after --.'
+      status: resolved
+      resolved_by: commit 0c551e0fed75; test TestCredsRefusesSecretInputs
+      cycle: 1
+      file: cmd/gaia/cli/creds.go
+      commit: 0c551e0fed751763ae40e8188d4f36dcf3e5545d
+      evidence: test TestCredsRefusesSecretInputs
+    - id: f-037
+      date: "2026-11-28"
+      slice: phase-2-ws-2.3
+      severity: P3
+      category: behavior
+      finding: cmd/gaia/cli/creds.go:25 — maxSecret is 32 KiB whereas the committed brief specifies a 64 KiB stdin bound; a 40000-byte piped value is refused before any request — Implement the agreed stdin bound and test an input between 32 and 64 KiB as well as the upper boundary.
+      status: resolved
+      resolved_by: commit e45bcd62cd6b; test TestCredsBadInput
+      cycle: 1
+      file: cmd/gaia/cli/creds.go
+      commit: e45bcd62cd6b8123dfbb282886cf7a2be36d6d64
+      evidence: test TestCredsBadInput
+    - id: f-038
+      date: "2026-11-28"
+      slice: phase-2-ws-2.4
+      severity: P2
+      category: correctness
+      finding: 'cmd/gaia/cli/wait.go:163 — After credential_busy, lending stays true throughout the retry, including after the host grants the loan and starts the agent but before its response arrives. SIGINT/SIGTERM then cancels and exits 130 without stopping that session, violating launcher-v1.md:43. Reproduced with TestReviewInterruptAfterCredentialGranted (Go overlay): exit=130, stop sent=false. Preserve stop-on-interrupt across the credential-wait-to-start transition and add a regression test with a granted credential and delayed start response; only leave a started session running when detach-on-interrupt is requested.'
+      status: resolved
+      resolved_by: commit 61299be7c604; test TestWaitInterruptAfterCredentialGranted
+      cycle: 1
+      file: cmd/gaia/cli/wait.go
+      commit: 61299be7c604dd5f256cba06482f81e1d06b9507
+      evidence: test TestWaitInterruptAfterCredentialGranted
+    - id: f-039
+      date: "2026-11-29"
+      slice: phase-2-ws-2.6
+      severity: P2
+      category: correctness
+      finding: internal/core/injection.go:124 — WithRunArgs returns interactive opencode argv unchanged, contrary to the Human decision in the committed brief requiring --standalone on every subscription-profile start. internal/core/injection_test.go:112 explicitly expects the old behavior, and docs/agents.md:222 still describes run-only insertion without the required interactive-confirmation limitation. Apply --standalone to interactive and other subscription-profile starts as required, update the interactive argv regression test, and document that interactive startup was not confirmed against the real CLI.
+      status: resolved
+      resolved_by: commit c801cc2a44da; test TestWithRunArgs; c801cc2; e418cf0; independent metis verify --post --slice phase-2-ws-2.6 --force passed
+      cycle: 1
+      file: internal/core/injection.go
+      commit: c801cc2a44dada261da40ff0727985b5deb0aa06
+      evidence: test TestWithRunArgs
+    - id: f-040
+      date: "2026-11-29"
+      slice: phase-2-ws-2.7
+      severity: P2
+      category: security
+      finding: internal/host/proxy.go:154 — Profile removal can commit after the session loan is recorded but before CreateSessionToken inserts its token. DeleteProfile revokes only existing tokens, and Authorize never checks the profile, so the newly inserted token remains usable after removal. Deterministic reproduction removed claude-api during token registration before insertion; the subsequent tailnet proxy request returned 200 and reached the upstream. Make issuance atomic with the relevant profile/lifecycle validity checks and revocation, or otherwise prevent tokens issued across removal from authorizing; add a regression test for this interleaving.
+      status: resolved
+      resolved_by: commit 25f828e4b45a; test TestProxyRemovalDuringIssue; 25f828e
+      cycle: 1
+      file: internal/host/proxy.go
+      commit: 25f828e4b45ae98109bbcb1e2d42dd2a1566e80b
+      evidence: test TestProxyRemovalDuringIssue
+    - id: f-041
+      date: "2026-11-29"
+      slice: phase-2-ws-2.8
+      severity: P2
+      category: behavior
+      finding: 'internal/node/sessionapi.go:136 — Retrying an API-key start with an ended session ID calls Forwarder.Hold before Manager.Start rejects the duplicate; cleanup skips Release because Manager.Get succeeds even for a terminal record, leaving a TCP listener indefinitely with no live API-key sessions, contrary to brief lines 130 and 173-175. Reproduced by TestReviewAPIKeyRejectedDuplicateLeavesNoListener using an external Go overlay: start, await exit and listener closure, repeat the same request, observe conflict plus an open listener. Preserve an existing live API-key hold only; release newly acquired holds on rejected starts for terminal or non-API-key records, and add regression coverage.'
+      status: resolved
+      resolved_by: commit 93063bab10cb; test TestLocalSessionsAPIKeyDuplicateHold; 93063ba verified by narrowed re-review and independent metis verify --post --force
+      cycle: 1
+      file: internal/node/sessionapi.go
+      commit: 93063bab10cb3098ec5d152706e85e563557dada
+      evidence: test TestLocalSessionsAPIKeyDuplicateHold
+    - id: f-042
+      date: "2026-11-29"
+      slice: phase-2-ws-2.9
+      severity: P2
+      category: behavior
+      finding: 'internal/proxy/usage.go:346 — A malformed SSE usage event is ignored without invalidating capture, so a later message_stop or [DONE] marks stale counts complete. Reproduced through the proxy with message_start(input=10, output=1), malformed message_delta, then message_stop: one event records 10/1 rather than NULL counts, violating the brief’s malformed-body rule. Preserve malformed-parse failure through completion and record unknown counts while forwarding bytes unchanged; add a regression covering malformed usage followed by a completion marker.'
+      status: resolved
+      resolved_by: commit 99ac5575cf5b; test TestUsageUnknownCounts
+      cycle: 1
+      file: internal/proxy/usage.go
+      commit: 99ac5575cf5b5696357f9835e08b758f96a57c35
+      evidence: test TestUsageUnknownCounts
+    - id: f-043
+      date: "2026-11-29"
+      slice: phase-2-ws-2.10
+      severity: P2
+      category: behavior
+      finding: SECURITY.md:118 — Rotation guidance incorrectly says every running session keeps its old credential until exit; internal/host/proxy.go:124 reads the current stored API key on each request, so running API-key sessions use the replacement immediately. Distinguish subscription loans from API-key rotation and document that rotating a key does not revoke an existing session token.
+      status: resolved
+      resolved_by: commit dfcf11e1a0dc; SECURITY.md:118
+      cycle: 1
+      file: SECURITY.md
+      commit: dfcf11e1a0dc923e586bbfc0c2b1dc0fcd840e2f
+      evidence: SECURITY.md:118
+    - id: f-044
+      date: "2026-11-29"
+      slice: phase-2-ws-2.10
+      severity: P3
+      category: tests
+      finding: docs_test.go:36 — The GitHub-token pattern requires 20 body characters, missing ghp_0123456789abcdef and other 16–19-character bodies required by the committed brief (lines 89–94). Use the contracted 16-character threshold and add boundary cases proving those bodies are detected.
+      status: resolved
+      resolved_by: commit 3ae157d8ede5; test TestDocsHoldNoRealIdentifiers
+      cycle: 1
+      file: docs_test.go
+      commit: 3ae157d8ede526f0f0de2d7c319354ddf0166270
+      evidence: test TestDocsHoldNoRealIdentifiers
+    - id: f-045
+      date: "2026-11-29"
+      slice: phase-2-ws-2.10
+      severity: P3
+      category: maint
+      finding: .metis/briefs/phase-2-ws-2.10.md:200 — The report claims GAIA_AUTHKEY/TS_AUTHKEY reach sessions, but cmd/gaia/daemon.go:354–363 explicitly unsets both when reading the tailnet auth key. Correct or qualify the observation with a demonstrated path that bypasses this cleanup.
+      status: advisory
+      cycle: 1
+      file: metis/briefs/phase-2-ws-2.10.md
+    - id: f-046
+      date: "2026-11-29"
+      slice: fix-0006
+      severity: P2
+      category: correctness
+      finding: cmd/gaia/daemon_test.go:140 — loggedLine delegates to logged, which accepts the unterminated final fragment of the stderr buffer. If a pipe copy ends after the host started message field but before the closing JSON brace, waitLog returns that fragment and startedField cannot parse it, so tailnet_test.go:208 and release_test.go:259 still fail with a missing tailnet address. Require a complete log record before satisfying these startup waits (for example a newline-terminated matching line), and cover a startup record delivered in two writes with the first containing the message field.
+      status: resolved
+      resolved_by: commit b7078cf28cbf; test TestWaitLogWaitsForCompleteRecord; b7078cf
+      cycle: 1
+      file: cmd/gaia/daemon_test.go
+      commit: b7078cf28cbfbb335f1f4ee8e2bb171c5b512694
+      evidence: test TestWaitLogWaitsForCompleteRecord

@@ -25,7 +25,7 @@ func nodeAPI(t *testing.T, check PeerCheck) (*Manager, *SessionClient) {
 	t.Helper()
 	m := openManager(t, baseConfig(newRoot(t), nil))
 	local := &LocalSessions{Manager: m, WorkDir: t.TempDir(), Env: func() []string { return []string{"PATH=/usr/bin:/bin"} }}
-	srv := httptest.NewServer(SessionHandler(local, check, nil))
+	srv := httptest.NewServer(SessionHandler(local, nil, check, nil))
 	t.Cleanup(srv.Close)
 	return m, &SessionClient{HTTP: srv.Client(), BaseURL: srv.URL}
 }
@@ -141,7 +141,7 @@ func TestNodeAPILogsBeforeStart(t *testing.T) {
 	cfg.MaxScrollback = 100
 	m := openManager(t, cfg)
 	local := &LocalSessions{Manager: m, WorkDir: t.TempDir(), Env: func() []string { return []string{"PATH=/usr/bin:/bin"} }}
-	srv := httptest.NewServer(SessionHandler(local, admitAll, nil))
+	srv := httptest.NewServer(SessionHandler(local, nil, admitAll, nil))
 	t.Cleanup(srv.Close)
 	c := &SessionClient{HTTP: srv.Client(), BaseURL: srv.URL}
 	ctx := ctxT(t)
@@ -187,6 +187,57 @@ func TestNodeAPIUnknownPath(t *testing.T) {
 	_ = res.Body.Close()
 	if res.StatusCode != http.StatusNotFound {
 		t.Errorf("%s: %d", core.NodesPath, res.StatusCode)
+	}
+}
+
+// The node API registers a start's secret before anything is started, the
+// client sends it in the wire form, and a mismatched argv[0] is refused
+// without a session.
+func TestNodeAPIProfileStart(t *testing.T) {
+	m := openManager(t, baseConfig(newRoot(t), nil))
+	reg := &recordingRegistrar{m: m}
+	local := &LocalSessions{Manager: m, WorkDir: t.TempDir(), Env: func() []string { return []string{"PATH=/usr/bin:/bin"} }}
+	var logs bytes.Buffer
+	srv := httptest.NewServer(SessionHandler(local, reg, admitAll, logger(&logs)))
+	t.Cleanup(srv.Close)
+	c := &SessionClient{HTTP: srv.Client(), BaseURL: srv.URL}
+	ctx := ctxT(t)
+
+	id := newID(t)
+	got, err := c.StartSession(ctx, core.NodeStartRequest{
+		ID: id, Mode: core.SessionHeadless, Profile: subscriptionProfile(),
+		Argv: []string{claudeAgent(t), "-p", "hi"},
+	})
+	if err != nil || got.State != core.SessionRunning && got.State != core.SessionExited {
+		t.Fatalf("start: %+v %v", got, err)
+	}
+	waitState(t, m, id, core.SessionExited)
+	if v := reg.values(); len(v) == 0 || v[0] != injectToken || reg.sessions != 0 {
+		t.Errorf("registered %d values, %d sessions before the first", len(v), reg.sessions)
+	}
+	if out := scrollbackOf(t, m, id); !strings.Contains(out, "login=env\n") || strings.Contains(out, injectToken) {
+		t.Errorf("output:\n%s", out)
+	}
+
+	reg2 := &recordingRegistrar{m: m}
+	srv2 := httptest.NewServer(SessionHandler(local, reg2, admitAll, logger(&logs)))
+	t.Cleanup(srv2.Close)
+	c2 := &SessionClient{HTTP: srv2.Client(), BaseURL: srv2.URL}
+	_, err = c2.StartSession(ctx, core.NodeStartRequest{
+		ID: newID(t), Mode: core.SessionHeadless, Profile: subscriptionProfile(), Argv: []string{fakeAgent, "environ"},
+	})
+	var ce *core.Error
+	if !errors.As(err, &ce) || ce.Details[core.DetailReason] != "profile_rejected" || ce.Details[core.DetailSessionState] != "" {
+		t.Errorf("another argv[0]: %v, want profile_rejected with nothing recorded", err)
+	}
+	if v := reg2.values(); len(v) != 1 || v[0] != injectToken {
+		t.Errorf("the refused start's secret was not registered first (%d values)", len(v))
+	}
+	if n := len(m.List()); n != 1 {
+		t.Errorf("%d sessions, want 1", n)
+	}
+	if strings.Contains(logs.String(), injectToken) {
+		t.Errorf("node log holds the token:\n%s", logs.String())
 	}
 }
 

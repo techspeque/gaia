@@ -214,6 +214,7 @@ func parseServiceArgs(args []string, goos string, getenv func(string) string, ho
 		allow                 stringList
 		allowFile, hostName   *string
 		nameFlag              *string
+		keyFile               *string
 		beat                  *time.Duration
 		missed                *int
 	)
@@ -223,6 +224,7 @@ func parseServiceArgs(args []string, goos string, getenv func(string) string, ho
 		withTailnet = fs.Bool("tailnet", false, "join a tailnet and serve the API on it")
 		fs.Var(&allow, "allow", "tailnet peer allowed to call the API; repeatable; needs --tailnet")
 		allowFile = fs.String("allow-file", "", "file of allowed tailnet peers; needs --tailnet")
+		keyFile = fs.String("key-file", "", "the credential store's key file (default: as for gaia host); the unit names its path, never a key")
 		beat = fs.Duration("heartbeat-interval", host.DefaultHeartbeatInterval, "how often nodes heartbeat")
 		missed = fs.Int("missed-heartbeats", host.DefaultMissedHeartbeats, "heartbeats a node may miss")
 	} else {
@@ -308,6 +310,14 @@ func parseServiceArgs(args []string, goos string, getenv func(string) string, ho
 	}
 	if *withNode {
 		sa.flags = append(sa.flags, "--node")
+	}
+	if *keyFile != "" {
+		kf, err := filepath.Abs(*keyFile)
+		if err != nil {
+			fmt.Fprintf(stderr, "gaia service install host: --key-file: %v\n", err)
+			return sa, 1
+		}
+		sa.flags = append(sa.flags, "--key-file="+kf)
 	}
 	if *withTailnet {
 		sa.tailnet = true

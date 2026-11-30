@@ -32,24 +32,28 @@ func SessionPath(id SessionID) string { return SessionsPath + "/" + id.String() 
 
 // Session is a session as the API returns it (OVERVIEW §2.2). NodeName is
 // the node's name when the host read the session. Profile, Repo, Branch and
-// Slice are "" when none. EndedAt is nil until the session reaches a
-// terminal state; ExitCode is nil when no exit code is known. Sync is where
-// the after-session push of a session with a repository is.
+// Slice are "" when none. Credential is the name of the credential the
+// session was lent from its profile's pool, "" when none, and the
+// credential's id once that credential is removed. EndedAt is nil until the
+// session reaches a terminal state; ExitCode is nil when no exit code is
+// known. Sync is where the after-session push of a session with a
+// repository is.
 type Session struct {
-	ID        SessionID    `json:"id"`
-	NodeID    NodeID       `json:"node_id"`
-	NodeName  string       `json:"node_name"`
-	Profile   string       `json:"profile"`
-	Repo      string       `json:"repo"`
-	Branch    string       `json:"branch"`
-	Slice     string       `json:"slice"`
-	Mode      SessionMode  `json:"mode"`
-	Argv      []string     `json:"argv"`
-	State     SessionState `json:"state"`
-	StartedAt time.Time    `json:"started_at"`
-	EndedAt   *time.Time   `json:"ended_at"`
-	ExitCode  *int         `json:"exit_code"`
-	Sync      SyncState    `json:"sync"`
+	ID         SessionID    `json:"id"`
+	NodeID     NodeID       `json:"node_id"`
+	NodeName   string       `json:"node_name"`
+	Profile    string       `json:"profile"`
+	Credential string       `json:"credential"`
+	Repo       string       `json:"repo"`
+	Branch     string       `json:"branch"`
+	Slice      string       `json:"slice"`
+	Mode       SessionMode  `json:"mode"`
+	Argv       []string     `json:"argv"`
+	State      SessionState `json:"state"`
+	StartedAt  time.Time    `json:"started_at"`
+	EndedAt    *time.Time   `json:"ended_at"`
+	ExitCode   *int         `json:"exit_code"`
+	Sync       SyncState    `json:"sync"`
 }
 
 // ListSessionsResponse is the body of GET /api/v1/sessions, and the shape
@@ -61,19 +65,34 @@ type ListSessionsResponse struct {
 // StartSessionRequest is the body of POST /api/v1/sessions. Node is the
 // node's name. Repo and Branch name the remote URL and branch the session
 // runs in, in the node's checkout of it; both are "" for a session in no
-// checkout (the node user's home). Profile is "" for none.
+// checkout (the node user's home). Profile is "" for none; with one, an
+// empty Argv means the profile's default argv. WaitCredential asks the
+// host, when no credential of the profile's pool is free, to wait up to
+// its setting for one; without it the host answers at once with a
+// DetailCredentialBusy error.
 type StartSessionRequest struct {
-	Node    string      `json:"node"`
-	Repo    string      `json:"repo,omitempty"`
-	Branch  string      `json:"branch,omitempty"`
-	Mode    SessionMode `json:"mode"`
-	Argv    []string    `json:"argv"`
-	Profile string      `json:"profile,omitempty"`
+	Node           string      `json:"node"`
+	Repo           string      `json:"repo,omitempty"`
+	Branch         string      `json:"branch,omitempty"`
+	Mode           SessionMode `json:"mode"`
+	Argv           []string    `json:"argv"`
+	Profile        string      `json:"profile,omitempty"`
+	WaitCredential bool        `json:"wait_credential,omitempty"`
 }
+
+// Details of the error a profile start answers with when no credential of
+// the pool is free and the request did not ask to wait: DetailCredentialBusy
+// is "true", DetailPool the pool's credential names joined by ", ", and
+// DetailWait the host's wait as a Go duration.
+const (
+	DetailCredentialBusy = "credential_busy"
+	DetailPool           = "pool"
+	DetailWait           = "wait"
+)
 
 // Validate returns a CodeInvalidArgument error unless r names a valid node
 // and mode, names a repo and a branch together or neither, and carries a
-// valid argv.
+// valid argv, which may be empty when r names a profile.
 func (r StartSessionRequest) Validate() error {
 	if err := ValidNodeName(r.Node); err != nil {
 		return err
@@ -86,6 +105,14 @@ func (r StartSessionRequest) Validate() error {
 			Code:    CodeInvalidArgument,
 			Message: "invalid session mode " + quote(string(r.Mode)) + ": want headless or interactive",
 			Details: map[string]string{"mode": string(r.Mode)},
+		}
+	}
+	if r.Profile != "" {
+		if err := ValidProfileName(r.Profile); err != nil {
+			return err
+		}
+		if len(r.Argv) == 0 {
+			return nil
 		}
 	}
 	return ValidArgv(r.Argv)

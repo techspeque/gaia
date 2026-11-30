@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -98,7 +99,7 @@ func TestCLIBehindDaemon(t *testing.T) {
 		t.Errorf("stdout %q, want nothing", out)
 	}
 	msg := oneLine(t, errOut)
-	for _, want := range []string{"older than the daemon", "install gaia 2.0.0", "1.0.0", "API v2"} {
+	for _, want := range []string{"older than the daemon", "install gaia 2.0.0", "1.0.0", "API v" + strconv.Itoa(core.APIVersion)} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("message %q lacks %q", msg, want)
 		}
@@ -113,7 +114,7 @@ func TestCLIAheadOfDaemon(t *testing.T) {
 		t.Fatalf("exit %d, want %d; stderr %q", code, core.ExitVersionMismatch, errOut)
 	}
 	msg := oneLine(t, errOut)
-	for _, want := range []string{"daemon (1.0.0, API v1) is older", "restart the daemon", "gaia host"} {
+	for _, want := range []string{"daemon (1.0.0, API v" + strconv.Itoa(core.APIVersion) + ") is older", "restart the daemon", "gaia host"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("message %q lacks %q", msg, want)
 		}
@@ -128,7 +129,7 @@ func TestDaemonWithoutThisAPI(t *testing.T) {
 	if code != int(core.ExitVersionMismatch) {
 		t.Fatalf("exit %d, want %d; stderr %q", code, core.ExitVersionMismatch, errOut)
 	}
-	if msg := oneLine(t, errOut); !strings.Contains(msg, "does not serve API v1") {
+	if msg := oneLine(t, errOut); !strings.Contains(msg, "does not serve API v"+strconv.Itoa(core.APIVersion)) {
 		t.Errorf("message %q", msg)
 	}
 }

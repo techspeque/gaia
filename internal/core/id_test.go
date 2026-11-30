@@ -118,3 +118,50 @@ func TestIDParseRejects(t *testing.T) {
 		t.Fatal("ParseSessionID accepted a node id")
 	}
 }
+
+func TestCredentialAndProfileIDs(t *testing.T) {
+	for _, b := range [][16]byte{{}, seq(1), seq(240)} {
+		c := NewCredentialID(b)
+		if !strings.HasPrefix(c.String(), "cred_") || len(c.String()) != len("cred_")+idBodyLen {
+			t.Fatalf("credential id form %q", c)
+		}
+		gc, err := ParseCredentialID(c.String())
+		if err != nil || gc != c {
+			t.Fatalf("ParseCredentialID(%q) = %v, %v", c, gc, err)
+		}
+		p := NewProfileID(b)
+		if !strings.HasPrefix(p.String(), "prof_") {
+			t.Fatalf("profile id form %q", p)
+		}
+		gp, err := ParseProfileID(p.String())
+		if err != nil || gp != p {
+			t.Fatalf("ParseProfileID(%q) = %v, %v", p, gp, err)
+		}
+	}
+	type wrap struct {
+		C CredentialID `json:"c"`
+		P ProfileID    `json:"p"`
+	}
+	in := wrap{NewCredentialID(seq(3)), NewProfileID(seq(4))}
+	b, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out wrap
+	if err := json.Unmarshal(b, &out); err != nil || out != in {
+		t.Fatalf("json round trip = %+v, %v", out, err)
+	}
+	if _, err := json.Marshal(wrap{}); err == nil {
+		t.Error("zero ids marshalled")
+	}
+	invalid := NewError(CodeInvalidArgument, "")
+	if _, err := ParseCredentialID(NewSessionID(seq(1)).String()); !errors.Is(err, invalid) {
+		t.Errorf("credential id from session id: %v", err)
+	}
+	if _, err := ParseProfileID(NewCredentialID(seq(1)).String()); !errors.Is(err, invalid) {
+		t.Errorf("profile id from credential id: %v", err)
+	}
+	if err := json.Unmarshal([]byte(`{"c":"cred_x","p":"prof_y"}`), &out); err == nil {
+		t.Error("malformed ids decoded")
+	}
+}

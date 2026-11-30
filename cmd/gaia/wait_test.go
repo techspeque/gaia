@@ -247,7 +247,7 @@ func TestWaitContract(t *testing.T) {
 	if code, _, e := f.run(t, "run", "--node", "nosuch", "--wait", "--", f.agent); code != int(core.ExitNodeUnavailable) {
 		t.Errorf("unknown node: exit %d %q", code, e)
 	}
-	// 92 profile_rejected: no profile exists in this phase.
+	// 92 profile_rejected: an unknown profile.
 	if code, _, e := f.run(t, "run", "--node", f.node, "--profile", "claude-max", "--wait", "--", f.agent); code != int(core.ExitProfileRejected) || !strings.Contains(e, "claude-max") {
 		t.Errorf("profile: exit %d %q", code, e)
 	}

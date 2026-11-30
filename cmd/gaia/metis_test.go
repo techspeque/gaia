@@ -3,13 +3,18 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -129,7 +134,47 @@ type metisProject struct {
 	steps  string // directory of the agents' STEPS files, one per role
 }
 
+// metisAgent is where a temporary project's agent runs: its node and, for
+// a profile session, the profile and the directory of the clients
+// (metisClients) it runs as, `claude` for the coder and `opencode` for
+// the reviewer. Without a profile it runs `sh testdata/metis-agent.sh`.
+type metisAgent struct {
+	node, profile, clients string
+}
+
+// metisClients is a directory holding testdata/metis-agent.sh copied as
+// `claude` and `opencode`, and the fake agent copied as fake/claude and
+// fake/opencode, the clients the script hands logins and requests to.
+func metisClients(t *testing.T) string {
+	t.Helper()
+	script, err := os.ReadFile("../../testdata/metis-agent.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := os.ReadFile(fakeAgent(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, c := range []string{"claude", "opencode"} {
+		for path, b := range map[string][]byte{filepath.Join(dir, c): script, filepath.Join(dir, "fake", c): agent} {
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, b, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return dir
+}
+
 func newMetisProject(t *testing.T, xdg, coderNode, reviewerNode string) *metisProject {
+	t.Helper()
+	return newMetisProjectWith(t, xdg, metisAgent{node: coderNode}, metisAgent{node: reviewerNode})
+}
+
+func newMetisProjectWith(t *testing.T, xdg string, coder, reviewer metisAgent) *metisProject {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -152,9 +197,16 @@ func newMetisProject(t *testing.T, xdg, coderNode, reviewerNode string) *metisPr
 	gitIn(t, base, "init", "-q", "--bare", p.remote)
 	gitIn(t, base, "clone", "-q", p.remote, p.caller)
 
-	launch := func(node, role, slug string) string {
-		argv := []string{exe, "run", "--node", node, "--wait", "--",
-			"sh", script, role, "{slice}", slug, filepath.Join(p.steps, role)}
+	launch := func(a metisAgent, role, slug string) string {
+		args := []string{role, "{slice}", slug, filepath.Join(p.steps, role)}
+		argv := append([]string{exe, "run", "--node", a.node, "--wait", "--", "sh", script}, args...)
+		if a.profile != "" {
+			client := []string{filepath.Join(a.clients, "claude")}
+			if role == "reviewer" {
+				client = []string{filepath.Join(a.clients, "opencode"), "run"}
+			}
+			argv = slices.Concat([]string{exe, "run", "--node", a.node, "--profile", a.profile, "--wait", "--"}, client, args)
+		}
 		b, err := json.Marshal(argv)
 		if err != nil {
 			t.Fatal(err)
@@ -177,13 +229,13 @@ agents:
     model: coder-model
     label: Coder
     remote: true
-    launch: ` + launch(coderNode, "coder", coderSlug) + `
+    launch: ` + launch(coder, "coder", coderSlug) + `
   ` + reviewerSlug + `:
     surface: opencode
     model: reviewer-model
     label: Reviewer
     remote: true
-    launch: ` + launch(reviewerNode, "reviewer", reviewerSlug) + `
+    launch: ` + launch(reviewer, "reviewer", reviewerSlug) + `
 routing:
   review: ` + reviewerSlug + `
 commands:
@@ -562,6 +614,276 @@ func TestMetisAutoInterrupt(t *testing.T) {
 	}
 	if c := p.slice(t); c.Coded {
 		t.Errorf("slice coded after an interrupted session: %+v", c)
+	}
+}
+
+// tailnetPair is a tailnet host (`gaia host --tailnet --node`, with its own
+// key file) and a node, node-b, on a test control server, each daemon with
+// an empty HOME of its own: no agent is signed in on either machine.
+type tailnetPair struct {
+	h, b           *daemon
+	hostName       string
+	xdgH, xdgB     string
+	stateH, stateB string
+	homeH, homeB   string
+	keyFile        string
+}
+
+func startTailnetPair(t *testing.T, hostEnv []string) *tailnetPair {
+	t.Helper()
+	control := nettest.StartControl(t, "")
+	url := control.HTTPTestServer.URL
+	p := &tailnetPair{
+		hostName: defaultName(machineName(os.Hostname), "host"),
+		xdgH:     shortTempDir(t), xdgB: shortTempDir(t),
+		stateH: shortState(t), stateB: shortState(t),
+		homeH: t.TempDir(), homeB: t.TempDir(),
+		keyFile: filepath.Join(t.TempDir(), "config", "gaia", "store.key"),
+	}
+	env := []string{allowTailnetEnv + "=1", "GAIA_AUTHKEY=" + testAuthKey, "TS_AUTHKEY="}
+	p.h = startRole(t, "host", p.xdgH, slices.Concat(env, []string{"HOME=" + p.homeH}, hostEnv),
+		"--state", p.stateH, "--tailnet", "--control-url", url, "--node", "--allow", "node:node-b", "--key-file", p.keyFile)
+	p.h.waitReadyWithin(t, 60*time.Second)
+	p.b = startRole(t, "node", p.xdgB, slices.Concat(env, []string{"HOME=" + p.homeB}),
+		"--host", p.hostName, "--name", "node-b", "--state", p.stateB, "--control-url", url, "--join")
+	p.b.waitReadyWithin(t, 10*time.Second)
+	waitNodes(t, p.h, 90*time.Second, "node-b online", online(p.hostName, "node-b"))
+	return p
+}
+
+// noLoginIn fails if home holds a Claude Code or opencode login.
+func noLoginIn(t *testing.T, home string) {
+	t.Helper()
+	for _, p := range []string{filepath.Join(home, ".claude"), filepath.Join(home, ".local", "share", "opencode")} {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("%s exists: an agent is signed in on the node", p)
+		}
+	}
+}
+
+// usageUpstream stands in for both providers behind the host's proxy: it
+// answers an Anthropic message with testdata/usage/anthropic-message.json
+// and an OpenAI chat completion with openai-chat.json, and records each
+// request's path and headers.
+type usageUpstream struct {
+	*httptest.Server
+	mu   sync.Mutex
+	seen map[string][]http.Header // by path
+}
+
+func newUsageUpstream(t *testing.T) *usageUpstream {
+	t.Helper()
+	bodies := map[string]string{"/v1/messages": "anthropic-message.json", "/v1/chat/completions": "openai-chat.json"}
+	u := &usageUpstream{seen: map[string][]http.Header{}}
+	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		u.mu.Lock()
+		u.seen[r.URL.Path] = append(u.seen[r.URL.Path], r.Header.Clone())
+		u.mu.Unlock()
+		name, ok := bodies[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		b, err := os.ReadFile(filepath.Join("../../testdata/usage", name))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(b)
+	}))
+	t.Cleanup(u.Close)
+	return u
+}
+
+// env routes the host's anthropic and openai proxy routes to u.
+func (u *usageUpstream) env() string {
+	return proxyUpstreamsEnv + "=anthropic=" + u.URL + ",openai=" + u.URL
+}
+
+func (u *usageUpstream) headers(path string) []http.Header {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return append([]http.Header(nil), u.seen[path]...)
+}
+
+// The planted credentials of TestMetisAutoProfiles.
+const (
+	metisSubToken  = "sk-ant-oat01-PLANTED-metis-sub-5e1b7c"
+	metisOCLogin   = `[{"id":"cred-metis","value":{"type":"oauth","refresh":"rt-PLANTED-metis-oc-2d84"}}]`
+	metisAnthKey   = "sk-ant-api03-PLANTED-metis-key-8c0f"
+	metisOpenAIKey = "sk-proj-PLANTED-metis-openai-key-41aa"
+)
+
+// checkAutoFinished checks `metis auto`'s output and the caller's work
+// branch for the slice coded, reviewed, archived and merged.
+func checkAutoFinished(t *testing.T, p *metisProject, out string) {
+	t.Helper()
+	if !strings.Contains(out, metisSlice+" reviewed and archived") {
+		t.Errorf("metis auto did not finish the slice:\n%s", out)
+	}
+	subjects := gitIn(t, p.caller, "log", "--format=%s", workBranch)
+	for _, want := range []string{"flip coded", "flip reviewed", "archive 1 slice(s)"} {
+		if !strings.Contains(subjects, "("+metisSlice+"): "+want) {
+			t.Errorf("work branch lacks %q:\n%s", want, subjects)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(p.caller, "work-"+metisSlice+".txt")); err != nil {
+		t.Errorf("the coder's work is not in the caller's checkout: %v", err)
+	}
+	checkMetisDirUntouched(t, p.caller)
+}
+
+// profileSessions are the sessions of `gaia ls` started with profile, by
+// start time.
+func profileSessions(t *testing.T, xdg, profile string) []core.Session {
+	t.Helper()
+	var out []core.Session
+	for _, s := range cliSessions(t, xdg) {
+		if s.Profile == profile {
+			out = append(out, s)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].StartedAt.Before(out[j].StartedAt) })
+	return out
+}
+
+// TestMetisAutoProfiles: `metis auto` takes one slice through coder and
+// reviewer on two machines of a test tailnet, each through `gaia run
+// --profile … --wait`, with no agent login on either machine: the coder a
+// fake `claude` on the host's node, the reviewer a fake `opencode` on
+// node-b. Once on subscription profiles (a `setup-token` token in the
+// coder's environment, an exported login imported into the reviewer's
+// private directory), once on API-key profiles (each agent's model request
+// through its node's forwarder and the host's proxy to the test upstream,
+// which sees the key; `gaia usage` shows both requests).
+func TestMetisAutoProfiles(t *testing.T) {
+	needMetis(t)
+	isolateGit(t)
+	up := newUsageUpstream(t)
+	tp := startTailnetPair(t, []string{up.env()})
+	clients := metisClients(t)
+	var cliOut strings.Builder
+	gaia := func(t *testing.T, stdin string, args ...string) cliResult {
+		t.Helper()
+		r := runChildCLI(t, tp.xdgH, stdin, args...)
+		cliOut.WriteString(r.out + r.errOut)
+		if r.code != 0 {
+			t.Fatalf("gaia %q: exit %d %s %s\n%s", args, r.code, r.out, r.errOut, tp.h.stderr)
+		}
+		return r
+	}
+	runAuto := func(t *testing.T, coderProfile, reviewerProfile string) (*metisProject, string, string) {
+		t.Helper()
+		p := newMetisProjectWith(t, tp.xdgH,
+			metisAgent{node: tp.hostName, profile: coderProfile, clients: clients},
+			metisAgent{node: "node-b", profile: reviewerProfile, clients: clients})
+		code, out := p.metis(t, "auto", "--slice", metisSlice)
+		if code != 0 {
+			t.Fatalf("metis auto: exit %d\n%s\nhost:\n%s\nnode-b:\n%s", code, out, tp.h.stderr, tp.b.stderr)
+		}
+		checkAutoFinished(t, p, out)
+		coder, reviewer := p.runLog(t, 1, "coder"), p.runLog(t, 2, "reviewer")
+		for log, want := range map[string]string{coder: "agent: coder done", reviewer: "agent: reviewer done"} {
+			if !strings.Contains(log, want) {
+				t.Errorf("run log lacks %q:\n%s", want, log)
+			}
+		}
+		// One session on each node, exited 0, lent its profile's credential.
+		for _, c := range []struct{ profile, node string }{{coderProfile, tp.hostName}, {reviewerProfile, "node-b"}} {
+			l := profileSessions(t, tp.xdgH, c.profile)
+			if len(l) != 1 || l[0].NodeName != c.node || l[0].State != core.SessionExited || l[0].ExitCode == nil ||
+				*l[0].ExitCode != 0 || l[0].Credential == "" {
+				t.Errorf("sessions of %s: %+v, want one exited 0 on %s with a credential", c.profile, l, c.node)
+			}
+		}
+		return p, coder, reviewer
+	}
+
+	t.Run("subscription", func(t *testing.T) {
+		gaia(t, metisSubToken, "creds", "add", "claude-sub", "--kind", "subscription", "--provider", "anthropic")
+		gaia(t, metisOCLogin, "creds", "add", "chatgpt", "--kind", "subscription", "--provider", "openai")
+		gaia(t, "", "profiles", "add", "claude-sub", "--surface", "claude-code", "--cred", "claude-sub")
+		gaia(t, "", "profiles", "add", "oc-sub", "--surface", "opencode", "--cred", "chatgpt")
+		_, coder, reviewer := runAuto(t, "claude-sub", "oc-sub")
+		for _, want := range []string{"login=env\n", "CLAUDE_CODE_OAUTH_TOKEN=" + core.Redacted + "\n", "ANTHROPIC_AUTH_TOKEN unset\n"} {
+			if !strings.Contains(coder, want) {
+				t.Errorf("coder run log lacks %q:\n%s", want, coder)
+			}
+		}
+		if !strings.Contains(reviewer, "login=dir:") || !strings.Contains(reviewer, "login-sha="+sha12(metisOCLogin)+"\n") ||
+			!strings.Contains(reviewer, "OPENAI_API_KEY unset\n") {
+			t.Errorf("reviewer run log, want the lent login (sha %s):\n%s", sha12(metisOCLogin), reviewer)
+		}
+		for _, log := range []string{coder, reviewer} {
+			if strings.Contains(log, metisSubToken) || strings.Contains(log, "rt-PLANTED-metis-oc") || strings.Contains(log, "call=") {
+				t.Errorf("run log holds a secret or a model request:\n%s", log)
+			}
+		}
+		if s := profileSessions(t, tp.xdgH, "claude-sub"); len(s) == 1 && s[0].Credential != "claude-sub" {
+			t.Errorf("coder lent %q", s[0].Credential)
+		}
+		if s := profileSessions(t, tp.xdgH, "oc-sub"); len(s) == 1 && s[0].Credential != "chatgpt" {
+			t.Errorf("reviewer lent %q", s[0].Credential)
+		}
+	})
+
+	t.Run("api-key", func(t *testing.T) {
+		gaia(t, metisAnthKey, "creds", "add", "anthropic-key", "--kind", "api_key", "--provider", "anthropic")
+		gaia(t, metisOpenAIKey, "creds", "add", "openai-key", "--kind", "api_key", "--provider", "openai")
+		gaia(t, "", "profiles", "add", "claude-api", "--surface", "claude-code", "--cred", "anthropic-key")
+		gaia(t, "", "profiles", "add", "oc-api", "--surface", "opencode", "--cred", "openai-key")
+		_, coder, reviewer := runAuto(t, "claude-api", "oc-api")
+		for log, wants := range map[string][]string{
+			coder:    {"login=none\n", "ANTHROPIC_AUTH_TOKEN=" + core.Redacted + "\n", `call=200 {"id":"msg_TESTFIXTURE`},
+			reviewer: {"login=none\n", "OPENAI_API_KEY=" + core.Redacted + "\n", "call=200 {", `"id": "chatcmpl-TESTFIXTURE`},
+		} {
+			for _, want := range wants {
+				if !strings.Contains(log, want) {
+					t.Errorf("run log lacks %q:\n%s", want, log)
+				}
+			}
+			if strings.Contains(log, metisAnthKey) || strings.Contains(log, metisOpenAIKey) {
+				t.Errorf("run log holds a key:\n%s", log)
+			}
+		}
+		// The provider saw its key in its own header, never a session token.
+		if hs := up.headers("/v1/messages"); len(hs) != 1 || hs[0].Get("x-api-key") != metisAnthKey || hs[0].Get("Authorization") != "" {
+			t.Errorf("anthropic upstream saw %v", hs)
+		}
+		if hs := up.headers("/v1/chat/completions"); len(hs) != 1 || hs[0].Get("Authorization") != "Bearer "+metisOpenAIKey {
+			t.Errorf("openai upstream saw %v", hs)
+		}
+		var u core.UsageResponse
+		if err := json.Unmarshal([]byte(gaia(t, "", "usage", "-o", "json").out), &u); err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]core.ModelUsage{
+			"anthropic-key": {Model: "claude-test-model-1", Requests: 1, TokensIn: 1545, TokensOut: 87},
+			"openai-key":    {Model: "gpt-test-model-1", Requests: 1, TokensIn: 733, TokensOut: 58},
+		}
+		for _, c := range u.Credentials {
+			w, ok := want[c.Credential]
+			if !ok {
+				continue
+			}
+			delete(want, c.Credential)
+			if c.Sessions != 1 || len(c.Models) != 1 || c.Models[0] != w {
+				t.Errorf("usage of %s: %+v, want one session and %+v", c.Credential, c, w)
+			}
+		}
+		if len(want) > 0 {
+			t.Errorf("gaia usage lacks %v", want)
+		}
+	})
+
+	noLoginIn(t, tp.homeH)
+	noLoginIn(t, tp.homeB)
+	for _, s := range []string{metisSubToken, metisOCLogin, "rt-PLANTED-metis-oc", metisAnthKey, metisOpenAIKey} {
+		if strings.Contains(cliOut.String(), s) || strings.Contains(tp.h.stderr.String(), s) || strings.Contains(tp.b.stderr.String(), s) {
+			t.Errorf("a log or CLI output holds a planted secret %q", s)
+		}
 	}
 }
 

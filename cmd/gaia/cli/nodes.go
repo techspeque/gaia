@@ -36,6 +36,16 @@ type Env struct {
 	// trying while the daemon or the node cannot be reached. Defaults:
 	// DefaultLostGrace, DefaultUnreachable.
 	LostGrace, Unreachable time.Duration
+	// Getenv reads the environment, for the variables `gaia creds` refuses.
+	// Default: os.Getenv.
+	Getenv func(string) string
+}
+
+func (e Env) getenv(name string) string {
+	if e.Getenv == nil {
+		return os.Getenv(name)
+	}
+	return e.Getenv(name)
 }
 
 func (e Env) now() time.Time {

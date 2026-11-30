@@ -1,0 +1,20 @@
+{
+  "id": "chatcmpl-TESTFIXTURE0000000000000001",
+  "object": "chat.completion",
+  "created": 1764000000,
+  "model": "gpt-test-model-1",
+  "choices": [
+    {
+      "index": 0,
+      "message": {"role": "assistant", "content": "An invented answer for the usage fixture."},
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 733,
+    "completion_tokens": 58,
+    "total_tokens": 791,
+    "prompt_tokens_details": {"cached_tokens": 0},
+    "completion_tokens_details": {"reasoning_tokens": 0}
+  }
+}

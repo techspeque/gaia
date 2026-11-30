@@ -38,6 +38,9 @@ type Redactor struct {
 	forms [][]byte // every encoded form of every value, longest first
 }
 
+// A Redactor is the registrar leaves register secret values with.
+var _ core.SecretRegistrar = (*Redactor)(nil)
+
 // Register adds the value of s. An empty secret is ignored.
 func (r *Redactor) Register(s core.Secret) {
 	v := s.Reveal()

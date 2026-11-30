@@ -324,3 +324,190 @@ slices:
       reviewed: true
       review_cycles: 0
       created: ""
+    - id: phase-2-ws-2.1
+      title: Credential and profile model, store and API types
+      type: feat
+      priority: p2
+      risk: high
+      stage: credentials
+      coder: claude-code/opus-5-5
+      reviewer: codex/gpt-6-astra
+      plan: .metis/plans/phase-2-plan.md
+      plan_section: §2.1
+      coded: true
+      reviewed: true
+      review_cycles: 1
+      created: ""
+    - id: phase-2-ws-2.2
+      title: Backend interface and the built-in encrypted store
+      type: feat
+      priority: p2
+      risk: high
+      stage: credentials
+      coder: claude-code/opus-5-5
+      reviewer: codex/gpt-6-astra
+      plan: .metis/plans/phase-2-plan.md
+      plan_section: §2.2
+      coded: true
+      reviewed: true
+      review_cycles: 1
+      created: ""
+    - id: phase-2-ws-2.3
+      title: Host credential service, `gaia creds` and unlock
+      type: feat
+      priority: p2
+      risk: high
+      stage: credentials
+      coder: claude-code/opus-5-5
+      reviewer: codex/gpt-6-astra
+      plan: .metis/plans/phase-2-plan.md
+      plan_section: §2.3
+      coded: true
+      reviewed: true
+      review_cycles: 1
+      created: ""
+    - id: phase-2-ws-2.4
+      title: Profiles, pools and the profile check in `gaia run`
+      type: feat
+      priority: p2
+      risk: high
+      stage: credentials
+      coder: claude-code/opus-5-5
+      reviewer: codex/gpt-6-astra
+      plan: .metis/plans/phase-2-plan.md
+      plan_section: §2.4
+      coded: true
+      reviewed: true
+      review_cycles: 1
+      created: ""
+    - id: phase-2-ws-2.5
+      title: Subscription injection through the environment (Claude Code)
+      type: feat
+      priority: p2
+      risk: high
+      stage: credentials
+      coder: claude-code/opus-5-5
+      reviewer: codex/gpt-6-astra
+      plan: .metis/plans/phase-2-plan.md
+      plan_section: §2.5
+      coded: true
+      reviewed: true
+      review_cycles: 0
+      created: ""
+    - id: phase-2-ws-2.6
+      title: Subscription injection through a private directory (opencode)
+      type: feat
+      priority: p2
+      risk: high
+      stage: credentials
+      coder: claude-code/opus-5-5
+      reviewer: codex/gpt-6-astra
+      plan: .metis/plans/phase-2-plan.md
+      plan_section: §2.6
+      coded: true
+      reviewed: true
+      review_cycles: 1
+      created: ""
+    - id: phase-2-ws-2.7
+      title: Session tokens and the host proxy
+      type: feat
+      priority: p2
+      risk: high
+      stage: credentials
+      coder: claude-code/opus-5-5
+      reviewer: codex/gpt-6-astra
+      plan: .metis/plans/phase-2-plan.md
+      plan_section: §2.7
+      coded: true
+      reviewed: true
+      review_cycles: 1
+      created: ""
+    - id: phase-2-ws-2.8
+      title: Node forwarder and API-key sessions end to end
+      type: feat
+      priority: p2
+      risk: high
+      stage: credentials
+      coder: claude-code/opus-5-5
+      reviewer: codex/gpt-6-astra
+      plan: .metis/plans/phase-2-plan.md
+      plan_section: §2.8
+      coded: true
+      reviewed: true
+      review_cycles: 1
+      created: ""
+    - id: phase-2-ws-2.9
+      title: Usage capture and `gaia usage`
+      type: feat
+      priority: p2
+      risk: high
+      stage: credentials
+      coder: claude-code/opus-5-5
+      reviewer: codex/gpt-6-astra
+      plan: .metis/plans/phase-2-plan.md
+      plan_section: §2.9
+      coded: true
+      reviewed: true
+      review_cycles: 1
+      created: ""
+    - id: phase-2-ws-2.10
+      title: Metis through profiles, documentation and the secret sweep
+      type: feat
+      priority: p2
+      risk: high
+      stage: credentials
+      coder: claude-code/opus-5-5
+      reviewer: codex/gpt-6-astra
+      plan: .metis/plans/phase-2-plan.md
+      plan_section: §2.10
+      coded: true
+      reviewed: true
+      review_cycles: 1
+      created: ""
+    - id: phase-1-gate
+      title: 'Phase 1 gate: composed-system validation'
+      type: gate
+      priority: p2
+      risk: high
+      coder: claude-code/opus-5-5
+      reviewer: codex/gpt-6-astra
+      plan: .metis/plans/phase-1-plan.md
+      plan_section: Phase Gate
+      coded: false
+      reviewed: false
+      review_cycles: 0
+      notes: 'removed: Removed by the Human on 2026-11-29: the Phase 2 gate validates Phase 1 and Phase 2 in one run (its plan section carries every Phase 1 scenario), so a separate Phase 1 gate brief, review and close would only cost time and tokens.'
+      removed: true
+      created: ""
+      waiting:
+        reason: 'Deferred by the Human on 2026-11-28: Phase 2 (credentials) is built first, so the gate''s real-agent scenario runs with credentials from Gaia; the gate runs after Phase 2''s workstreams'
+        since: "2026-11-28T16:37:41Z"
+        human: true
+    - id: fix-0006
+      title: Three tests fail intermittently on CI
+      type: fix
+      priority: p1
+      risk: medium
+      coder: claude-code/opus-5-5
+      reviewer: codex/gpt-6-astra
+      plan: .metis/plans/phase-2-plan.md
+      plan_section: 'Workstream 2.9: Usage capture and `gaia usage`'
+      coded: true
+      reviewed: true
+      review_cycles: 1
+      notes: 'CI run 46217344894 on commit e7a66b5 (feature/phase-2-credentials). Attempt 1: verify (macos-latest) failed TestHostTailnetEndToEnd in cmd/gaia, tailnet_test.go:207 "no tailnet address logged" after 0.38 s, the tsnet log still at "Tailscale is starting"; verify (ubuntu-latest) failed TestNodesOverTailnet in cmd/gaia, node_test.go:262: gaia nodes on node-b with the host down exited 99 "this node is re-establishing its connection to the host ... the host did not answer within 3s; try again in a few seconds". Attempt 2 (failed jobs rerun, same commit): macOS passed; ubuntu failed a third test, TestUsageUnknownCounts/stream_cut_before_DONE in internal/proxy, usage_test.go:208 "unexpected EOF". Three different tests on one commit, so these are races, in the tests or in the product. For each, decide which with evidence and say so in the brief: a test that reads before the thing it waits for (fix the test with a real synchronisation point), or a product path that is wrong under load (fix the product; the proxy cutting a forwarded body short and gaia nodes answering 99 with the host down are both candidates for a product defect). No retries and no sleeps as the fix, and no weakening of what a test claims. Run each of the three at least 50 times on Linux (docker is allowed in the coder session now; -race and -count help) and say how; list the files touched in owned_paths, including test files in cmd/gaia and internal/proxy.'
+      created: "2026-11-29"
+    - id: fix-0007
+      title: Proxy tests still fail on CI with unexpected EOF
+      type: fix
+      priority: p1
+      risk: medium
+      coder: claude-code/opus-5-5
+      reviewer: codex/gpt-6-astra
+      plan: .metis/plans/phase-2-plan.md
+      plan_section: 'Workstream 2.9: Usage capture and `gaia usage`'
+      coded: true
+      reviewed: true
+      review_cycles: 0
+      notes: 'Recurrence of the failure fix-0006 could not reproduce. CI run 46254203605 on commit b2ae3c3 (after fix-0006): verify (ubuntu-latest) failed TestUsageBoundedMemory/sse=false in internal/proxy, usage_test.go:350 "unexpected EOF" (the io.Copy of the client response body); macOS passed. Earlier, run 46217344894 attempt 2 on e7a66b5: TestUsageUnknownCounts/stream_cut_before_DONE, usage_test.go:208 "unexpected EOF". Two different tests, the same symptom, both on ubuntu-latest (linux amd64), never on macOS and not in 50 runs on linux arm64 in Docker; so the port-reuse fix of fix-0006 was not the cause. The client sees the proxied response end early, which means the proxy handler or its upstream leg ended the body short. A lead to check first, not a conclusion (the operating session read the test only): the tests start a new upstream on an ephemeral port for each case; if the proxy forwards through a transport shared across cases, a pooled keep-alive connection to a port a previous upstream held, or one closed by a previous upstream as it shut down, would give exactly this under timing that differs by platform. Decide with evidence whether the product (internal/proxy forwarding, connection reuse, error handling when the upstream leg fails mid-body) or the tests are wrong, and fix that; no retries or sleeps as the fix. Bound the work: foreground runs with fixed counts only, and at most one hour on reproduction (try GOMAXPROCS and --cpus variations, -race, linux/amd64 if the laptop can run it). If it does not reproduce, do not guess: land diagnostics instead, so that the next failure explains itself (on a short or failed read the test reports the proxy log for that request, the upstream side''s view of the connection, and whether the upstream connection was reused), say plainly in the Report that the cause is still unknown, and stop.'
+      created: "2026-11-29"

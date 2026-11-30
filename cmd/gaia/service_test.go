@@ -254,3 +254,48 @@ func TestServiceUsage(t *testing.T) {
 		t.Errorf("-h: %d", code)
 	}
 }
+
+// TestServiceUnitHoldsNoStoreSecret: with a planted value in the key file
+// and in a passphrase variable, the unit names the key file's path and
+// holds neither value; a passphrase flag is refused.
+func TestServiceUnitHoldsNoStoreSecret(t *testing.T) {
+	const planted = "PLANTED-store-secret-91c2"
+	for _, goos := range []string{"linux", "darwin"} {
+		t.Run(goos, func(t *testing.T) {
+			fs := useFakeService(t, goos)
+			t.Setenv("GAIA_PASSPHRASE", planted)
+			t.Setenv("XDG_RUNTIME_DIR", "/run/user/1000")
+			state := t.TempDir()
+			kf := filepath.Join(t.TempDir(), "gaia", "store.key")
+			if err := os.MkdirAll(filepath.Dir(kf), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(kf, []byte(planted+"-and-padding-to-32b"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var out, errOut bytes.Buffer
+			code := runService([]string{"install", "host", "--node", "--key-file", kf, "--state", state}, &out, &errOut, goos)
+			if code != 0 {
+				t.Fatalf("install: %d %s", code, errOut.String())
+			}
+			unit := fs.unit(t, goos)
+			if !strings.Contains(unit, "--key-file="+kf) {
+				t.Errorf("unit lacks the key file path:\n%s", unit)
+			}
+			for _, bad := range []string{planted, "PASSPHRASE", "passphrase"} {
+				if strings.Contains(unit, bad) {
+					t.Errorf("unit contains %q:\n%s", bad, unit)
+				}
+			}
+			for _, c := range fs.cmds {
+				if strings.Contains(c, planted) {
+					t.Errorf("ran %q", c)
+				}
+			}
+			errOut.Reset()
+			if code := runService([]string{"install", "host", "--passphrase", planted, "--state", state}, &out, &errOut, goos); code != 2 {
+				t.Errorf("--passphrase: code %d, want 2", code)
+			}
+		})
+	}
+}

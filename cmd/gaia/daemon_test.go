@@ -42,6 +42,10 @@ const (
 	tailnetTrapCode = 97
 )
 
+// proxyUpstreamsEnv, "provider=URL,…", sets a child daemon's
+// proxyUpstreams, so its API-key proxy reaches a test upstream.
+const proxyUpstreamsEnv = "GAIA_TEST_PROXY_UPSTREAMS"
+
 func TestMain(m *testing.M) {
 	if os.Getenv(runMainEnv) == "1" {
 		if os.Getenv(allowTailnetEnv) != "1" {
@@ -49,6 +53,13 @@ func TestMain(m *testing.M) {
 				fmt.Fprintln(os.Stderr, tailnetTrapMsg)
 				os.Exit(tailnetTrapCode)
 				return nil, nil
+			}
+		}
+		if v := os.Getenv(proxyUpstreamsEnv); v != "" {
+			proxyUpstreams = map[string]string{}
+			for _, kv := range strings.Split(v, ",") {
+				name, u, _ := strings.Cut(kv, "=")
+				proxyUpstreams[name] = u
 			}
 		}
 		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -66,13 +77,18 @@ type daemon struct {
 }
 
 type lockedBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
+	mu      sync.Mutex
+	b       bytes.Buffer
+	changed chan struct{} // closed by the next Write; nil when no one waits
 }
 
 func (l *lockedBuffer) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.changed != nil {
+		close(l.changed)
+		l.changed = nil
+	}
 	return l.b.Write(p)
 }
 
@@ -80,6 +96,71 @@ func (l *lockedBuffer) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.b.String()
+}
+
+// next returns what the buffer holds and a channel closed by the next Write.
+func (l *lockedBuffer) next() (string, <-chan struct{}) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.changed == nil {
+		l.changed = make(chan struct{})
+	}
+	return l.b.String(), l.changed
+}
+
+// waitLog returns the daemon's stderr once ok holds for it. A daemon's
+// stderr reaches the test through a pipe and a copying goroutine, so a
+// line the daemon wrote before an event the test saw (an answered request)
+// may not be in d.stderr yet; a check of a log line waits for it here. It
+// fails after within, or when the daemon exits without ok holding.
+func (d *daemon) waitLog(t *testing.T, within time.Duration, what string, ok func(string) bool) string {
+	t.Helper()
+	timeout := time.NewTimer(within)
+	defer timeout.Stop()
+	for {
+		out, changed := d.stderr.next()
+		if ok(out) {
+			return out
+		}
+		select {
+		case <-changed:
+		case <-d.exited:
+			// Wait has returned, so the copy of stderr is complete.
+			if out := d.stderr.String(); ok(out) {
+				return out
+			}
+			t.Fatalf("%s: the daemon exited without logging it: %v\nstderr:\n%s", what, d.exitErr, d.stderr)
+		case <-timeout.C:
+			t.Fatalf("%s: not logged within %s\nstderr:\n%s", what, within, d.stderr)
+		}
+	}
+}
+
+// loggedLine is logged as a waitLog condition, over complete log records
+// only: the pipe copy can end inside a record, so an unterminated final
+// fragment holding every part is not a record yet.
+func loggedLine(parts ...string) func(string) bool {
+	return func(out string) bool {
+		complete := out[:strings.LastIndexByte(out, '\n')+1]
+		return logged(complete, parts...)
+	}
+}
+
+// TestWaitLogWaitsForCompleteRecord: a "host started" record delivered in
+// two writes, the first already holding the message field, satisfies the
+// wait only once the record is complete and its fields can be read.
+func TestWaitLogWaitsForCompleteRecord(t *testing.T) {
+	d := &daemon{stderr: &lockedBuffer{}, exited: make(chan struct{})}
+	cond := loggedLine(`"msg":"host started"`)
+	_, _ = d.stderr.Write([]byte(`{"level":"INFO","msg":"Tailscale is starting"}` + "\n" + `{"level":"INFO","msg":"host started","tail`))
+	if cond(d.stderr.String()) {
+		t.Fatal("an unterminated fragment satisfied the wait")
+	}
+	go func() { _, _ = d.stderr.Write([]byte(`net_addr":"100.64.0.1"}` + "\n")) }()
+	started := d.waitLog(t, 5*time.Second, "host started", cond)
+	if got := startedField(t, started, "tailnet_addr"); got != "100.64.0.1" {
+		t.Fatalf("tailnet_addr = %q, want 100.64.0.1\nstderr:\n%s", got, started)
+	}
 }
 
 func skipIfNoDaemon(t *testing.T) {

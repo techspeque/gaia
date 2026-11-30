@@ -29,8 +29,28 @@ type LocalSessions struct {
 	// in (the node user's home). One with a repository starts in the node's
 	// checkout of it.
 	WorkDir string
-	// Env returns the agent's whole environment, KEY=VALUE.
+	// Env returns the node user's environment, KEY=VALUE: the whole
+	// environment of a session started without a profile, and the base of
+	// one started with a profile (profileEnv).
 	Env func() []string
+	// Registrar, when set, is given a start request's secret before
+	// anything else is done with the request, so no log line shows it.
+	Registrar core.SecretRegistrar
+	// Forwarder serves the node's API-key sessions; nil refuses them. It
+	// must be the Manager's ManagerConfig.APIKeys, which releases a
+	// session at its end.
+	Forwarder *Forwarder
+}
+
+// registerProfile gives reg a start request's lent secret, and, as it may
+// be an opaque login, every string in it (core.SecretStrings).
+func registerProfile(reg core.SecretRegistrar, p *core.NodeProfile) {
+	if reg == nil || p == nil || p.Secret.Empty() {
+		return
+	}
+	for _, v := range core.SecretsOf(p.Secret.Secret().Reveal()) {
+		reg.Register(v)
+	}
 }
 
 // nodeSession converts a manager's SessionInfo for the host.
@@ -44,7 +64,22 @@ func nodeSession(info SessionInfo) core.NodeSession {
 // StartSession starts the session r describes. A refusal after the node
 // recorded the session (a supervisor that could not start the agent) is a
 // *core.Error carrying core.DetailSessionState, the state recorded.
+//
+// A session with a profile runs only when argv[0]'s base name is the
+// profile's client (refused with reason profile_rejected otherwise, before
+// anything is recorded), in the environment profileEnv builds, with a
+// private, empty configuration directory when the profile names its
+// variable. Its secret reaches the agent only in that environment, or,
+// for a profile whose login goes in a private directory (StoreDir), only
+// through the client's own import into that directory (StartSpec.Login),
+// with the injection's RunArgs added to its argv (core.WithRunArgs).
+//
+// A session lent an API key (Provider set) is first held on the
+// forwarder, whose base URL its environment names; it carries the
+// session token, never the key. A hold that fails refuses the start with
+// reason start_failed before anything is recorded.
 func (l *LocalSessions) StartSession(ctx context.Context, r core.NodeStartRequest) (core.NodeSession, error) {
+	registerProfile(l.Registrar, r.Profile)
 	if err := r.Validate(); err != nil {
 		return core.NodeSession{}, err
 	}
@@ -52,14 +87,60 @@ func (l *LocalSessions) StartSession(ctx context.Context, r core.NodeStartReques
 	if l.Env != nil {
 		env = l.Env()
 	}
-	info, err := l.Manager.Start(ctx, StartSpec{
+	spec := StartSpec{
 		ID: r.ID, Mode: r.Mode, Argv: r.Argv, WorkDir: l.WorkDir, Env: env,
 		Repo: r.Repo, Branch: r.Branch,
-	})
+	}
+	if p := r.Profile; p != nil {
+		if core.ClientName(r.Argv[0]) != p.Client {
+			// Validate refuses this too: the secret never reaches another
+			// client (ADR-0003 rule 1).
+			return core.NodeSession{}, (&core.Error{
+				Code:    core.CodeInvalidArgument,
+				Message: "the profile runs " + p.Client + ", not " + r.Argv[0],
+			}).WithReason(core.ExitProfileRejected)
+		}
+		fwdBase := ""
+		if p.Provider != "" {
+			// Validate checked the surface takes a key of the provider.
+			in, _ := core.LookupAPIKeyInjection(p.Surface, p.Provider)
+			if l.Forwarder == nil {
+				return core.NodeSession{}, core.NewError(core.CodeUnavailable,
+					"this node has no forwarder for API-key sessions").WithReason(core.ExitStartFailed)
+			}
+			base, err := l.Forwarder.Hold(r.ID)
+			if err != nil {
+				return core.NodeSession{}, core.NewError(core.CodeUnavailable,
+					"the node's forwarder cannot serve the session: "+err.Error()).WithReason(core.ExitStartFailed)
+			}
+			fwdBase = base
+			spec.APIKey = true
+			spec.ClientDir = true
+			spec.ClientSubdirs = apiKeyClientDirs(in)
+			spec.Argv = core.WithRunArgs(r.Argv, in.RunArgs)
+		}
+		spec.Env, spec.Secrets = profileEnv(env, p, l.Manager.ClientDir(r.ID), l.Manager.LoginDir(r.ID), fwdBase)
+		spec.ClientDir = spec.ClientDir || p.ConfigDirVar != ""
+		if p.StoreDir {
+			// Validate checked the surface takes a login in a directory.
+			in, _ := core.LookupInjection(p.Surface, core.KindSubscription)
+			spec.Argv = core.WithRunArgs(r.Argv, in.RunArgs)
+			spec.Login = &LoginSpec{Surface: p.Surface, Secret: p.Secret.Secret()}
+		}
+	}
+	info, err := l.Manager.Start(ctx, spec)
 	if err == nil {
 		return nodeSession(info), nil
 	}
 	if info.ID.IsZero() {
+		if spec.APIKey {
+			// Nothing was recorded: no end will release the hold. Only a
+			// live API-key session of the id keeps it; one that ended has
+			// released its own, and any other never had one.
+			if cur, gerr := l.Manager.Get(r.ID); gerr != nil || !cur.APIKey || cur.State.Terminal() {
+				l.Forwarder.Release(r.ID)
+			}
+		}
 		return core.NodeSession{}, err
 	}
 	ce := &core.Error{Code: core.CodeInternal, Message: err.Error()}
@@ -218,8 +299,9 @@ type PeerCheck func(ctx context.Context, remoteAddr string) error
 // SessionHandler serves the node API (core.NodeSessionsPath and below) of
 // s to the host on the node's tailnet listener. Every request is first
 // checked with check; a refusal is 403 with code forbidden and a warn log
-// line. Anything else is 404.
-func SessionHandler(s *LocalSessions, check PeerCheck, log *slog.Logger) http.Handler {
+// line. Anything else is 404. A start request's secret is registered with
+// reg, the node's log redactor, as soon as the request is decoded.
+func SessionHandler(s *LocalSessions, reg core.SecretRegistrar, check PeerCheck, log *slog.Logger) http.Handler {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
@@ -230,6 +312,7 @@ func SessionHandler(s *LocalSessions, check PeerCheck, log *slog.Logger) http.Ha
 			writeError(w, http.StatusBadRequest, core.NewError(core.CodeInvalidArgument, "the request body is not a start request"))
 			return
 		}
+		registerProfile(reg, req.Profile)
 		sess, err := s.StartSession(r.Context(), req)
 		if err != nil {
 			writeNodeError(w, err, log)
@@ -435,7 +518,7 @@ func (c *SessionClient) call(ctx context.Context, timeout time.Duration, path st
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	body, err := json.Marshal(in)
+	body, err := wireJSON(in)
 	if err != nil {
 		return err
 	}
@@ -460,6 +543,16 @@ func (c *SessionClient) call(ctx context.Context, timeout time.Duration, path st
 		return fmt.Errorf("the node's answer to %s is not valid: %w", path, err)
 	}
 	return nil
+}
+
+// wireJSON encodes a request body: with MarshalWire for a value that
+// carries a secret to the node (a start request; StartSession is the one
+// call that sends one), with encoding/json for any other.
+func wireJSON(in any) ([]byte, error) {
+	if w, ok := in.(core.WireMarshaler); ok {
+		return w.MarshalWire()
+	}
+	return json.Marshal(in)
 }
 
 // do sends req. A failure before a connection to the node was made wraps

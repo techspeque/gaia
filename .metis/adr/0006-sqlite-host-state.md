@@ -26,7 +26,7 @@ only scrollback and supervisor state on disk.
 
 ### Rules this decision implies:
 
-1. One state directory per host: database, tsnet state, built-in credential store.
+1. One state directory per host: database, tsnet state, built-in credential store. The built-in store's key file lies outside it and is backed up separately (ADR-0007 rule 4; amended 2026-11-28).
 2. Migrations are numbered, embedded, forward-only and run at start.
 3. WAL mode; one writer.
 4. Nodes can be wiped and re-registered without losing anything but scrollback.

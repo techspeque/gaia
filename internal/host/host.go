@@ -22,10 +22,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/techspeque/gaia/internal/core"
+	"github.com/techspeque/gaia/internal/creds"
 	gnet "github.com/techspeque/gaia/internal/net"
+	"github.com/techspeque/gaia/internal/proxy"
 	"github.com/techspeque/gaia/internal/store"
 )
 
@@ -60,6 +63,29 @@ type Options struct {
 	// Nodes reaches the nodes' sessions. Default: none, and every session
 	// start or stop is refused as node_unavailable.
 	Nodes NodeRouter
+	// Name is this host's name, which a credential event of a command run
+	// on the host's own machine records.
+	Name string
+	// Credentials is the built-in credential store. Default: none, and
+	// every credential write is refused as unavailable.
+	Credentials *creds.Builtin
+	// KeyFile is the key file the store opens with when it is not sealed
+	// with a passphrase.
+	KeyFile creds.KeyFile
+	// Registrar takes every secret a request carries, before it is used.
+	// The host's log redactor.
+	Registrar core.SecretRegistrar
+	// Argon2 are the costs of a new passphrase. Zero:
+	// creds.DefaultArgon2Params.
+	Argon2 creds.Argon2Params
+	// LendWait is how long a profile start that asked to wait waits for a
+	// free credential of its pool. Default: DefaultLendWait.
+	LendWait time.Duration
+	// ProxyRoutes are the API-key proxy's provider rows. Default:
+	// proxy.DefaultRoutes().
+	ProxyRoutes []proxy.Route
+	// ProxyTransport reaches the proxy's upstreams. Default: the proxy's.
+	ProxyTransport http.RoundTripper
 }
 
 // Server is the host's registry and API.
@@ -67,6 +93,13 @@ type Server struct {
 	st   *store.Store
 	opts Options
 	log  *slog.Logger
+	// credMu serialises credential writes and store unlocks.
+	credMu sync.Mutex
+	// loanMu guards loanCh, closed when a loan ends to wake waiting starts.
+	loanMu sync.Mutex
+	loanCh chan struct{}
+	// proxy is the API-key proxy, served under core.ProxyPrefix.
+	proxy *proxy.Proxy
 }
 
 // New returns a Server over st.
@@ -86,7 +119,18 @@ func New(st *store.Store, opts Options) *Server {
 	if opts.APIVersion <= 0 {
 		opts.APIVersion = core.APIVersion
 	}
-	return &Server{st: st, opts: opts, log: opts.Logger}
+	if opts.LendWait <= 0 {
+		opts.LendWait = DefaultLendWait
+	}
+	if opts.ProxyRoutes == nil {
+		opts.ProxyRoutes = proxy.DefaultRoutes()
+	}
+	s := &Server{st: st, opts: opts, log: opts.Logger}
+	s.proxy = proxy.New(proxy.Options{
+		Prefix: core.ProxyPrefix, Routes: opts.ProxyRoutes, Auth: s, Transport: opts.ProxyTransport,
+		Logger: opts.Logger, Registrar: opts.Registrar, Usage: s, Now: opts.Now,
+	})
+	return s
 }
 
 // HeartbeatInterval returns the interval nodes are expected to heartbeat at.
@@ -146,11 +190,19 @@ type WhoIser interface {
 }
 
 // TailnetHandler returns the API handler for the tailnet: the /api/v1
-// routes, without /healthz, behind a WhoIs check. A peer that WhoIs cannot
+// routes, without /healthz, and the API-key proxy under core.ProxyPrefix,
+// behind a WhoIs check. A peer that WhoIs cannot
 // name or that Options.Allowlist does not admit gets 403 with code
 // forbidden and a generic message, before any routing, and a warn log line.
 func (s *Server) TailnetHandler(w WhoIser) http.Handler {
-	api := s.routes(false)
+	mux := s.routes(false)
+	api := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, core.ProxyPrefix+"/") {
+			s.proxy.ServeHTTP(rw, r)
+			return
+		}
+		mux.ServeHTTP(rw, r)
+	})
 	return s.logRequests(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		peer, err := w.WhoIs(r.Context(), r.RemoteAddr)
 		switch {
@@ -171,7 +223,25 @@ func (s *Server) TailnetHandler(w WhoIser) http.Handler {
 // tailnet mux adds the node's own registration and heartbeat, which need
 // the peer identity TailnetHandler puts in the request context.
 func (s *Server) routes(socket bool) *http.ServeMux {
-	mux := http.NewServeMux()
+	return s.patterns(socket).ServeMux
+}
+
+// patternMux is a ServeMux that records the patterns it is given, so a test
+// can walk every route.
+type patternMux struct {
+	*http.ServeMux
+	list []string
+}
+
+// HandleFunc registers h for pattern and records pattern.
+func (m *patternMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
+	m.list = append(m.list, pattern)
+	m.ServeMux.HandleFunc(pattern, h)
+}
+
+// patterns builds the API routes; see routes.
+func (s *Server) patterns(socket bool) *patternMux {
+	mux := &patternMux{ServeMux: http.NewServeMux()}
 	if socket {
 		mux.HandleFunc(core.HealthzPath, s.methods(map[string]handler{http.MethodGet: s.healthz}))
 	}
@@ -184,6 +254,9 @@ func (s *Server) routes(socket bool) *http.ServeMux {
 	mux.HandleFunc(core.NodesPath, s.methods(nodes))
 	mux.HandleFunc(core.NodesPath+"/{name}", s.methods(map[string]handler{http.MethodDelete: s.removeHTTP}))
 	s.sessionRoutes(mux, socket)
+	s.credentialRoutes(mux, socket)
+	s.profileRoutes(mux)
+	s.usageRoutes(mux)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, core.NewError(core.CodeNotFound, "no such endpoint"))
 	})

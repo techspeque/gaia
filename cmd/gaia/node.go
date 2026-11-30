@@ -128,6 +128,7 @@ func runNode(args []string, stderr io.Writer, goos string) int {
 	log := logging.New(stderr, redactor)
 	return nodeDaemon(nodeConfig{
 		host: *hostName, name: name, state: state, controlURL: *controlURL, authKey: key,
+		redactor: redactor,
 	}, log)
 }
 
@@ -135,6 +136,9 @@ func runNode(args []string, stderr io.Writer, goos string) int {
 type nodeConfig struct {
 	host, name, state, controlURL string
 	authKey                       core.Secret
+	// redactor is the logger's: a credential written from this machine is
+	// registered with it before the write goes on to the host.
+	redactor core.SecretRegistrar
 }
 
 // nodeDaemon runs the node: socket first, so a CLI here gets an answer
@@ -180,17 +184,23 @@ func nodeDaemon(cfg nodeConfig, log *slog.Logger) int {
 
 	// Sessions first: those that outlived the last daemon are found again
 	// and reported once the host is reachable (ADR-0008 rule 4).
-	mgr, local, err := openSessions(ctx, cfg.state, hostClient, log)
+	if cfg.redactor == nil {
+		cfg.redactor = &logging.Redactor{}
+	}
+	mgr, local, fwd, err := openSessions(ctx, cfg.state, cfg.name, hostClient, cfg.redactor,
+		node.HostUpstream(base, transport, log), log)
 	if err != nil {
 		log.Error("cannot start the node's sessions", "err", err)
 		return 1
 	}
+	defer fwd.Close()
 	defer mgr.Close()
 	go mgr.Run(ctx)
 
 	served := make(chan error, 1)
 	go func() {
-		served <- serveHTTP(ctx, l, node.Handler(node.Forwarder(base, transport, cfg.host, link, log)), log)
+		fwd := node.SocketForwarder(base, transport, cfg.host, link, log)
+		served <- serveHTTP(ctx, l, node.Handler(node.RegisterSecrets(cfg.redactor, fwd)), log)
 	}()
 	log.Info("node started", "socket", l.Path(), "state", cfg.state, "host", cfg.host, "name", cfg.name)
 
@@ -235,7 +245,7 @@ func nodeDaemon(cfg nodeConfig, log *slog.Logger) int {
 	}
 	apiDone := make(chan error, 1)
 	go func() {
-		apiDone <- serveHTTP(ctx, tl, node.SessionHandler(local, hostPeerCheck(t, cfg.host), log), log)
+		apiDone <- serveHTTP(ctx, tl, node.SessionHandler(local, cfg.redactor, hostPeerCheck(t, cfg.host), log), log)
 	}()
 	defer func() { <-apiDone }()
 

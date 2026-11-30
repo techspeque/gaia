@@ -202,7 +202,10 @@ func TestHostTailnetEndToEnd(t *testing.T) {
 		"--state", state, "--tailnet", "--control-url", url, "--allow", "node:gaia-allowed")
 	d.waitReadyWithin(t, 60*time.Second)
 
-	hostAddr := startedField(t, d.stderr.String(), "tailnet_addr")
+	// The host logs "host started" after it starts serving the socket, so
+	// an answered /healthz does not mean the line is in d.stderr yet.
+	started := d.waitLog(t, 10*time.Second, "host started", loggedLine(`"msg":"host started"`))
+	hostAddr := startedField(t, started, "tailnet_addr")
 	if hostAddr == "" {
 		t.Fatalf("no tailnet address logged\nstderr:\n%s", d.stderr)
 	}
@@ -249,9 +252,8 @@ func TestHostTailnetEndToEnd(t *testing.T) {
 	if status, _ := get(allowed, core.HealthzPath); status != http.StatusNotFound {
 		t.Errorf("/healthz on the tailnet: %d, want 404", status)
 	}
-	if !logged(d.stderr.String(), "tailnet request refused: peer not allowlisted", `"node":"gaia-other"`) {
-		t.Errorf("no warn line naming the refused peer\nstderr:\n%s", d.stderr)
-	}
+	d.waitLog(t, 10*time.Second, "a warn line naming the refused peer",
+		loggedLine("tailnet request refused: peer not allowlisted", `"node":"gaia-other"`))
 
 	// The socket still serves /healthz.
 	if status, _ := d.get(t, core.HealthzPath); status != http.StatusOK {

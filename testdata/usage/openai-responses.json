@@ -1,0 +1,23 @@
+{
+  "id": "resp_TESTFIXTURE0000000000000001",
+  "object": "response",
+  "created_at": 1764000002,
+  "status": "completed",
+  "model": "gpt-test-model-3",
+  "output": [
+    {
+      "type": "message",
+      "id": "msg_TESTFIXTURE0000000000000003",
+      "status": "completed",
+      "role": "assistant",
+      "content": [{"type": "output_text", "text": "An invented answer for the usage fixture.", "annotations": []}]
+    }
+  ],
+  "usage": {
+    "input_tokens": 3021,
+    "input_tokens_details": {"cached_tokens": 2048},
+    "output_tokens": 311,
+    "output_tokens_details": {"reasoning_tokens": 256},
+    "total_tokens": 3332
+  }
+}

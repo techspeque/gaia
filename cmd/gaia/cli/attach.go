@@ -63,6 +63,10 @@ func (t fdTerminal) MakeRaw() (func() error, error) {
 	return func() error { return term.Restore(t.fd, st) }, nil
 }
 
+// ReadPassword reads one line from the terminal without echo
+// (PasswordReader).
+func (t fdTerminal) ReadPassword() ([]byte, error) { return term.ReadPassword(t.fd) }
+
 func (t fdTerminal) Size() (rows, cols uint16, err error) {
 	w, h, err := term.GetSize(t.fd)
 	if err != nil {

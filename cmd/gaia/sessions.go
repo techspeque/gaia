@@ -28,27 +28,42 @@ const (
 
 // openSessions opens the session manager of a daemon whose state directory
 // is state, reporting to reporter, and returns it with its host-facing
-// side. The supervisor is this binary's `gaia supervise`. Agents run with
-// the daemon's environment, as there are no credentials yet (phase 1
-// plan): a session with a repository in the node's checkout of it, under
-// the state directory, any other in the user's home directory.
-func openSessions(ctx context.Context, state string, reporter node.Reporter, log *slog.Logger) (*node.Manager, *node.LocalSessions, error) {
+// side. The supervisor is this binary's `gaia supervise`. A session without
+// a profile runs with the daemon's environment; one with a profile with
+// the daemon's environment cleared of every credential, base-URL and
+// configuration-directory variable, and its lent secret, which is
+// registered with reg, the daemon's log redactor (in local-only mode the
+// host's). A session with a repository runs in the node's checkout of it,
+// under the state directory, any other in the user's home directory. name
+// is the node's: it names the node's private login directories under the
+// user runtime directory. A login a session returns at its end goes to
+// reporter, which is also the node's node.LoginReturner.
+//
+// A session lent an API key reaches upstream, the host's proxy, through
+// the node's 127.0.0.1 forwarder (node.Forwarder), whose port is kept in
+// the state directory: in local-only mode the host's in-process proxy
+// (host.Server.LocalProxyFor), on another machine the host over the
+// tailnet (node.HostUpstream). The caller closes the returned forwarder
+// after the manager.
+func openSessions(ctx context.Context, state, name string, reporter node.Reporter, reg core.SecretRegistrar,
+	upstream http.Handler, log *slog.Logger) (*node.Manager, *node.LocalSessions, *node.Forwarder, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return nil, nil, fmt.Errorf("locating this binary for the session supervisor: %w", err)
+		return nil, nil, nil, fmt.Errorf("locating this binary for the session supervisor: %w", err)
 	}
 	abs, err := filepath.Abs(state)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, nil, fmt.Errorf("no home directory for sessions to start in: %w", err)
+		return nil, nil, nil, fmt.Errorf("no home directory for sessions to start in: %w", err)
 	}
 	ws, err := repo.Open(filepath.Join(abs, workspaceDirName))
 	if err != nil {
-		return nil, nil, fmt.Errorf("opening the node's checkouts: %w", err)
+		return nil, nil, nil, fmt.Errorf("opening the node's checkouts: %w", err)
 	}
+	fwd := &node.Forwarder{Dir: abs, Upstream: upstream, Logger: log}
 	m, err := node.OpenManager(ctx, node.ManagerConfig{
 		Dir:           filepath.Join(abs, sessionsDirName),
 		Supervisor:    []string{exe, "supervise"},
@@ -56,11 +71,15 @@ func openSessions(ctx context.Context, state string, reporter node.Reporter, log
 		Reporter:      reporter,
 		Logger:        log,
 		Workspace:     ws,
+		Name:          name,
+		Registrar:     reg,
+		APIKeys:       fwd,
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("opening the session manager: %w", err)
+		fwd.Close()
+		return nil, nil, nil, fmt.Errorf("opening the session manager: %w", err)
 	}
-	return m, &node.LocalSessions{Manager: m, WorkDir: home, Env: os.Environ}, nil
+	return m, &node.LocalSessions{Manager: m, WorkDir: home, Env: os.Environ, Registrar: reg, Forwarder: fwd}, fwd, nil
 }
 
 // sessionRouter is the host's host.NodeRouter: the host's own node

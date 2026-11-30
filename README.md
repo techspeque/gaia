@@ -205,7 +205,20 @@ gaia node --host gaia-studio
 Metis can start any of its agents on
 any node. `metis launch` and `metis auto` both work this way. In
 `.metis/project.yaml`, prefix the agent's `launch` argv with
-`gaia run --node NODE --wait --` and set `remote: true`:
+`gaia run --node NODE --profile PROFILE --wait --` and set `remote: true`.
+The profile lends the agent a credential from the host (see
+[Credentials](#credentials) and [Profiles](#profiles)), so no agent is
+ever signed in on a node.
+
+With subscriptions: a Claude token from `claude setup-token` for the
+coder, a ChatGPT login exported from opencode for the reviewer.
+
+```sh
+gaia creds add claude-a --kind subscription --provider anthropic --expires 2027-11-22
+opencode auth export | gaia creds add chatgpt --kind subscription --provider openai
+gaia profiles add claude-max --surface claude-code --cred claude-a
+gaia profiles add chatgpt --surface opencode --cred chatgpt
+```
 
 ```yaml
 agents:
@@ -213,7 +226,7 @@ agents:
     surface: claude-code
     model: claude-opus-5-5
     remote: true
-    launch: [gaia, run, --node, gaia-studio, --wait, --,
+    launch: [gaia, run, --node, gaia-studio, --profile, claude-max, --wait, --,
              claude, -p, "{prompt}", --model, "{model}",
              --permission-mode, acceptEdits,
              --allowedTools, "Bash(metis:*)", "Bash(git:*)"]
@@ -221,23 +234,63 @@ agents:
     surface: opencode
     model: openai/gpt-6-astra
     remote: true
-    launch: [gaia, run, --node, gaia-laptop, --wait, --,
+    launch: [gaia, run, --node, gaia-laptop, --profile, chatgpt, --wait, --,
+             opencode, run, --model, "{model}", "{prompt}"]
+```
+
+With API keys: the keys stay on the host. Each agent gets a base URL on
+its node's 127.0.0.1 forwarder and a session token, and the host's proxy
+swaps the token for the key. `gaia usage` shows each request's tokens.
+
+```sh
+printf '%s' "$ANTHROPIC_API_KEY" | gaia creds add anthropic-key --kind api_key --provider anthropic
+printf '%s' "$OPENAI_API_KEY" | gaia creds add openai-key --kind api_key --provider openai
+gaia profiles add claude-api --surface claude-code --cred anthropic-key
+gaia profiles add openai-api --surface opencode --cred openai-key
+```
+
+```yaml
+agents:
+  claude-code/opus-5-5:
+    surface: claude-code
+    model: claude-opus-5-5
+    remote: true
+    launch: [gaia, run, --node, gaia-studio, --profile, claude-api, --wait, --,
+             claude, -p, "{prompt}", --model, "{model}",
+             --permission-mode, acceptEdits,
+             --allowedTools, "Bash(metis:*)", "Bash(git:*)"]
+  codex/gpt-6-astra:
+    surface: opencode
+    model: openai/gpt-6-astra
+    remote: true
+    launch: [gaia, run, --node, gaia-laptop, --profile, openai-api, --wait, --,
              opencode, run, --model, "{model}", "{prompt}"]
 ```
 
 - **`NODE`** is a name from the `NAME` column of `gaia nodes`. Each agent
   can name a different node, so the coder and the reviewer of one slice can
   run on different machines.
+- **`PROFILE`** is a name from `gaia profiles list`. Its surface must match
+  the agent's client: `ARGV[0]` after `--` is `claude` for a `claude-code`
+  profile and `opencode` for an `opencode` one, else `gaia run` exits 92.
+  A pool of two or more subscriptions lets two sessions run at once, each
+  on its own; a busy pool makes `gaia run` wait, then exit 92 (see
+  Profiles). Which credential goes to which client is in
+  [docs/providers.md](docs/providers.md).
 - **`remote: true`** (Metis v0.0.25 or later) makes Metis push the current
   branch before each session and fetch it, fast-forward only, after. Gaia
   needs that: the agent runs in the node's own checkout of the
   repository's `origin` at that branch. The node pushes the agent's
   commits before `gaia run` returns, and Metis then reads the ledger from
   them. Gaia never writes to `.metis/`.
-- **On each node** the agent CLI must be installed and signed in, and
-  `metis` and `git` must be on `PATH`. The node user needs push access to
-  the repository. Until Phase 2, a session inherits the environment of the
-  node user and gets no credentials from the host.
+- **On each node** the agent CLI must be installed, and `metis` and `git`
+  must be on `PATH`. The agent needs no sign-in there: with `--profile` the
+  session gets the lent credential and its own private configuration
+  directory, and none of the node's own logins, provider variables or
+  client settings. The node user needs push access to the repository.
+- **Without `--profile`** a session runs in the node user's environment,
+  as any process of that user would, and uses whatever login the agent CLI
+  has on that machine.
 - **Exit codes.** `metis launch` and `metis auto` see the agent's exit code.
   When Gaia itself fails they see a code from 90 to 99, for example 93 when
   the branch is not pushed or the node's checkout is dirty. The full table
@@ -245,6 +298,105 @@ agents:
 - **Interrupts.** Ctrl-C on `metis auto` or `metis launch` stops the remote
   session.
 - `metis launch --dry-run` prints the full `gaia run` argv.
+
+## Credentials
+
+The host holds every credential in its built-in encrypted store: agent
+subscription logins and provider API keys. A secret goes in through the
+`gaia` CLI on the host or on any node, and nothing reads it back out: no
+command and no API call returns a secret.
+
+```sh
+# An API key, from a variable, a password manager or a file:
+printf '%s' "$ANTHROPIC_API_KEY" | gaia creds add anthropic-key --kind api_key --provider anthropic
+
+# A Claude subscription token from `claude setup-token`, typed at the prompt
+# (nothing is echoed). --expires is the expiry the token was given.
+gaia creds add claude-a --kind subscription --provider anthropic --expires 2027-11-22
+
+gaia creds list                  # name, kind, provider, client, expiry, rotation
+gaia creds list --events         # who added, rotated and removed what, and where
+printf '%s' "$NEW_TOKEN" | gaia creds rotate claude-a --expires 2028-11-22
+gaia creds remove anthropic-key
+```
+
+- **Secrets come from a prompt or standard input only.** At a terminal,
+  `gaia creds add` and `rotate` ask for the secret without echoing it;
+  otherwise they read all of standard input, ignoring a final newline.
+  A secret given as a flag (`--secret`, `--token`, `--key`, …), as an extra
+  argument or in `$GAIA_SECRET` and the like is refused: arguments stay in
+  the process list and shell history.
+- **From a node.** Run the same commands on any node. The node passes the
+  request to the host and keeps nothing; the event records the node's name.
+- **Kinds.** `api_key` stays on the host. `subscription` is bound to the
+  client it was issued to: `--client` defaults to the provider's one
+  client (`claude` for `anthropic`, `opencode` for `openai`).
+- **Rotate** replaces the secret, records when, and sets the expiry to
+  `--expires` (none when it is left out). `remove` refuses a credential a
+  profile's pool still names.
+
+### The key file
+
+The store's key is a file, `~/.config/gaia/store.key` on Linux and
+`~/Library/Application Support/gaia/store.key` on macOS (change it with
+`gaia host --key-file PATH`). The host makes it, at mode 0600 in a 0700
+directory, when the first credential is added, and opens the store from it
+by itself at every start, so a host restarted after a reboot needs no one.
+It must lie outside the state directory: a backup of the state directory
+alone opens no credential, so back the key file up separately. A key file
+that is group- or world-readable, owned by another user or inside the
+state directory is refused. Anyone who can read your user's files can read
+the key file, and so the store.
+
+### The passphrase option
+
+```sh
+gaia unlock --set-passphrase     # asks twice; the key file is removed
+gaia unlock                      # after each host restart
+```
+
+With a passphrase the store starts locked at every host restart until
+`gaia unlock`, run on the host machine. While it is locked, credentials
+cannot be added, rotated, removed or lent to a session; `gaia nodes`,
+`gaia ls` and `gaia creds list` keep working. The passphrase is read from
+a prompt without echo, or from standard input, and is never stored.
+Running `gaia unlock --set-passphrase` again changes it. `gaia service
+install host` takes `--key-file`, and the unit it writes names at most the
+key file's path, never a key or a passphrase.
+
+## Profiles
+
+A profile names an agent surface (`claude-code` or `opencode`) and a pool
+of credentials, all of one kind and one provider. A session started with
+`--profile` is lent a credential of the pool: the first one, in `--cred`
+order, that is free.
+
+```sh
+gaia profiles add claude-max --surface claude-code --cred claude-a --cred claude-b \
+    --env DISABLE_AUTOUPDATER=1 -- claude --model opus
+gaia profiles list               # name, surface, pool, default argv, env
+gaia run --node gaia-studio --profile claude-max --wait          # the default argv
+gaia run --node gaia-studio --profile claude-max --wait -- claude -p "Fix the test"
+gaia ls -o json                  # each session's "credential" names what it was lent
+gaia profiles remove claude-max
+```
+
+- **Lending.** A login its client refreshes (opencode's ChatGPT login) is
+  lent to one session at a time; a token that is not refreshed (from
+  `claude setup-token`) and an API key may serve several sessions at once.
+  When none is free, `gaia run` says so and waits, up to ten minutes by
+  default (`gaia host --credential-wait DURATION`), then exits 92. A loan
+  ends when its session ends; `gaia stop` on a lost session ends its loan.
+  Loans are kept across host restarts.
+- **The agent must be the surface's client.** `ARGV[0]`'s base name must
+  be `claude` for `claude-code` and `opencode` for `opencode`, else
+  `gaia run` exits 92. So does an unknown profile, a locked store and a
+  pool credential that cannot be read.
+- **`--env` is for settings.** A variable that carries a credential
+  (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, …) is
+  refused; secrets go in `gaia creds add` and the pool.
+- **Without `--profile`** a session runs as before, in the node user's
+  environment, lent nothing.
 
 ## Running as a service
 

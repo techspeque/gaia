@@ -35,8 +35,8 @@ func TestStartSessionRepo(t *testing.T) {
 	}
 }
 
-// TestStartSessionProfileRejected: profiles do not exist yet; any profile
-// is profile_rejected before anything is recorded or asked of the node.
+// TestStartSessionProfileRejected: an unknown profile is not_found with
+// reason profile_rejected before anything is recorded or asked of the node.
 func TestStartSessionProfileRejected(t *testing.T) {
 	s, _, f, _ := sessionServer(t)
 	req := startReq("node-a", "claude")

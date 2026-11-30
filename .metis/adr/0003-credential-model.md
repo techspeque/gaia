@@ -33,13 +33,14 @@ mixes the two.
 
 ### Rules this decision implies:
 
-1. A subscription credential is bound to a provider client allowlist (e.g. `claude` for Anthropic). Gaia injects it only when the session's argv[0] is on that allowlist. When Metis launches through `gaia run` (ADR-0009), Gaia starts the client itself, so the check applies directly. A session running `metis auto` on a node gets no subscription credentials; its agent sessions should go through `gaia run` instead.
-2. Subscription credentials reach the node in memory at session start and enter only that session's environment. Never written to node disk.
+1. A subscription credential is bound to the client it was issued to: the provider's own CLI (`claude` for Anthropic), or another client the provider lets sign in with that subscription (`opencode` for a ChatGPT login made with opencode). Gaia injects it only when the session's argv[0] is that client. (Amended 2026-11-28. Anthropic allows its subscriptions only in its own client, so a Claude subscription is never given to another client.) When Metis launches through `gaia run` (ADR-0009), Gaia starts the client itself, so the check applies directly. A session running `metis auto` on a node gets no subscription credentials; its agent sessions should go through `gaia run` instead.
+2. Subscription credentials reach the node in memory at session start and enter only that session. Where the client reads a credential from its environment, it is never written to node disk. Where the client reads only its own store, the node imports it with the client's own command into a per-session directory, mode 0700, on memory-backed storage where the OS has one, and deletes the directory when the session has ended and the host holds the result. (Amended 2026-11-28.)
 3. Gaia never sits in the request path of subscription traffic. No proxy, relay or replay.
-4. API keys never leave the host process. Sessions get a base URL on the node forwarder and a session token.
-5. Session tokens are scoped to one session and its profile's credentials, and expire when the session ends.
+4. API keys never leave the host process once stored. Sessions get a base URL on the node forwarder and a session token. A key being added from another enrolled machine passes through that machine's daemon in memory on its way to the host, and is never stored or logged there (amended 2026-11-28).
+5. Session tokens are scoped to one session and the credential it was lent from its profile's pool, and expire when the session ends.
 6. Credential secrets never appear in logs, scrollback, the UI or API responses.
 7. A subscription credential belongs to one user. In a multi-user installation, Gaia injects it only into sessions that user starts; it is never shared across users. API keys may be shared by profile, as the provider allows.
+8. The client refreshes a subscription login, never Gaia. When a session ends, the node returns the client's stored login to the host, which keeps it if it changed. A login its client refreshes is lent to one session at a time; a token that is not refreshed may serve several sessions at once. (Added 2026-11-28.)
 
 ## Consequences
 

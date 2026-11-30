@@ -210,9 +210,8 @@ func TestNodesOverTailnet(t *testing.T) {
 			t.Errorf("%s tailnet_name %q, want %q", name, got, want)
 		}
 	}
-	if !logged(h.stderr.String(), `"msg":"tailnet name assigned"`, `"tailnet_name":"`+hostName+`"`) {
-		t.Errorf("the host did not log its assigned tailnet name\nstderr:\n%s", h.stderr)
-	}
+	h.waitLog(t, 10*time.Second, "the host's assigned tailnet name",
+		loggedLine(`"msg":"tailnet name assigned"`, `"tailnet_name":"`+hostName+`"`))
 
 	// The same list through each node's forwarder, and on the host.
 	for _, xdg := range []string{xdgH, xdgA, xdgB} {
@@ -248,7 +247,11 @@ func TestNodesOverTailnet(t *testing.T) {
 	if code := h.wait(t); code != 0 {
 		t.Errorf("host exit %d\nstderr:\n%s", code, h.stderr)
 	}
-	time.Sleep(2 * time.Second) // several heartbeat intervals with no host
+	// node-b notices when a heartbeat fails (a request bounded at 15 s);
+	// its link has then left ready, and stays so while the host is down.
+	// Before that, which branch a forwarded request takes depends on how
+	// far the heartbeat has got, so the checks below wait for it.
+	b.waitLog(t, 30*time.Second, "node-b noticing the host is down", loggedLine("heartbeat failed; registering again"))
 	select {
 	case <-b.exited:
 		t.Fatalf("node-b exited with the host down: %v\nstderr:\n%s", b.exitErr, b.stderr)
@@ -257,8 +260,12 @@ func TestNodesOverTailnet(t *testing.T) {
 	if status, _ := b.get(t, core.HealthzPath); status != 200 {
 		t.Errorf("node-b /healthz with the host down: %d", status)
 	}
+	// README "Heartbeats": while the node re-registers, a command waits at
+	// most 3 s and says the node is re-establishing its connection.
 	code, _, errOut := runCLI(t, xdgB, "nodes")
-	if code == 0 || !strings.Contains(errOut, "unreachable") {
+	if code == 0 || !strings.Contains(errOut, "unavailable") ||
+		!strings.Contains(errOut, "re-establishing its connection to the host "+hostName) ||
+		!strings.Contains(errOut, "try again in a few seconds") {
 		t.Errorf("gaia nodes on node-b with the host down: exit %d %q", code, errOut)
 	}
 	h2 := startRole(t, "host", xdgH, noKey, hostArgs...)
@@ -270,10 +277,9 @@ func TestNodesOverTailnet(t *testing.T) {
 	if m["node-b"].ID != first["node-b"].ID {
 		t.Errorf("node-b id changed: %s → %s", first["node-b"].ID, m["node-b"].ID)
 	}
-	if !logged(b.stderr.String(), "heartbeat failed; registering again") ||
-		strings.Count(b.stderr.String(), `"msg":"node registered"`) < 2 {
-		t.Errorf("node-b did not log the re-registration\nstderr:\n%s", b.stderr)
-	}
+	b.waitLog(t, 10*time.Second, "node-b logging the re-registration", func(out string) bool {
+		return strings.Count(out, `"msg":"node registered"`) >= 2
+	})
 
 	// No TCP listener outside tsnet on a node.
 	if l, err := tcpListeners(b.cmd.Process.Pid); errors.Is(err, errNoSocketLister) {

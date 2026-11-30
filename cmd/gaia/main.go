@@ -31,6 +31,9 @@ const usage = `usage: gaia <command> [flags]
                                 also join a tailnet and serve the API on it;
                                 the auth key comes from $GAIA_AUTHKEY,
                                 $TS_AUTHKEY or --auth-key-file, never a flag
+       [--key-file PATH]        the credential store's key file (default
+                                <user config dir>/gaia/store.key, made
+                                when the first credential is added)
        [--heartbeat-interval D] [--missed-heartbeats N]
                                 how often nodes heartbeat, and how many they
                                 may miss before they are offline
@@ -43,9 +46,11 @@ const usage = `usage: gaia <command> [flags]
                                 the host; --name as for the host
   nodes [-o text|json]          list the machines registered with the host
   nodes remove NAME             remove a retired machine from the registry
-  run --node NODE [--repo URL --branch B]
-      (--wait [--detach-on-interrupt] | --detach | --interactive) -- ARGV...
-                                start ARGV on NODE as a session, with a repo
+  run --node NODE [--profile P] [--repo URL --branch B]
+      (--wait [--detach-on-interrupt] | --detach | --interactive) [-- ARGV...]
+                                start ARGV on NODE as a session (with a
+                                profile, lent one of its credentials, and
+                                ARGV defaults to its argv), with a repo
                                 in the node's checkout of it, pushed after;
                                 --wait acts as ARGV run here (launcher
                                 contract v1: output, exit code, 90-99 for
@@ -61,6 +66,28 @@ const usage = `usage: gaia <command> [flags]
   stop SESSION                  stop a session (SIGTERM, SIGKILL after 10s)
   logs SESSION [-f|--follow]    print a session's output; --follow until
                                 the session ends
+  creds add NAME --kind subscription|api_key --provider P [--client C]
+        [--expires DATE]        add a credential to the host's store; the
+                                secret comes from a prompt or standard
+                                input, never an argument or a variable
+  creds list [-o text|json] [--events]
+                                list credentials (never a secret), or who
+                                added, rotated and removed them, and where
+  creds rotate NAME [--expires DATE]
+                                replace a credential's secret, as for add
+  creds remove NAME             remove a credential and its secret
+  unlock [--set-passphrase]     unlock the host's credential store when it
+                                is sealed with a passphrase; or seal it
+                                with a new passphrase (removes the key file)
+  profiles add NAME --surface S --cred CRED [--cred CRED...] [--env K=V...]
+        [-- DEFAULT ARGV...]    add a profile: a surface and a pool of
+                                credentials, lent in --cred order
+  profiles list [-o text|json]  list profiles
+  profiles remove NAME          remove a profile
+  usage [--since DURATION] [-o text|json]
+                                usage per credential: sessions lent and
+                                their running time, and API-key requests
+                                and tokens by model; --since such as 7d
   service install (host [--node] [--tailnet ...] | node --host NAME)
                                 run the daemon as a user service (systemd
                                 user unit or launchd agent) and start it
@@ -99,6 +126,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cli.Stop(args[1:], cliEnv(stdout, stderr))
 	case "logs":
 		return cli.Logs(args[1:], cliEnv(stdout, stderr))
+	case "creds":
+		return cli.Creds(args[1:], cliEnv(stdout, stderr))
+	case "unlock":
+		return cli.Unlock(args[1:], cliEnv(stdout, stderr))
+	case "profiles":
+		return cli.Profiles(args[1:], cliEnv(stdout, stderr))
+	case "usage":
+		return cli.Usage(args[1:], cliEnv(stdout, stderr))
 	case "service":
 		return runService(args[1:], stdout, stderr, runtime.GOOS)
 	case "supervise":
