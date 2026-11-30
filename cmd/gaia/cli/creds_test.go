@@ -29,6 +29,7 @@ type credsDaemon struct {
 
 	notWritable *core.Error // answered to the writable check
 	noWritable  bool        // no writable route, as an older daemon
+	legacy      bool        // routes as a pre-fix host: no writable route, a methodless /credentials/{name}
 }
 
 func (d *credsDaemon) handler() http.Handler {
@@ -64,26 +65,44 @@ func (d *credsDaemon) handler() http.Handler {
 		writeJSON(w, http.StatusOK, core.ListCredentialEventsResponse{Events: []core.CredentialEvent{
 			{CredentialID: cred.ID, Credential: "k", Action: "add", Machine: "gaia-node", At: time.Unix(0, 0).UTC()}}})
 	})
-	mux.HandleFunc("GET "+core.CredentialsWritablePath, func(w http.ResponseWriter, r *http.Request) {
-		record(r)
-		switch {
-		case d.noWritable:
-			http.NotFound(w, r)
-		case d.notWritable != nil:
-			writeJSON(w, http.StatusBadRequest, core.ErrorResponse{Error: d.notWritable})
-		default:
-			writeJSON(w, http.StatusOK, struct{}{})
-		}
-	})
+	if !d.legacy {
+		mux.HandleFunc("GET "+core.CredentialsWritablePath, func(w http.ResponseWriter, r *http.Request) {
+			record(r)
+			switch {
+			case d.noWritable:
+				http.NotFound(w, r)
+			case d.notWritable != nil:
+				writeJSON(w, http.StatusBadRequest, core.ErrorResponse{Error: d.notWritable})
+			default:
+				writeJSON(w, http.StatusOK, struct{}{})
+			}
+		})
+	}
 	mux.HandleFunc("POST "+core.CredentialsPath, func(w http.ResponseWriter, r *http.Request) {
 		write(w, r, core.AddCredentialResponse{Credential: cred})
 	})
 	mux.HandleFunc("POST "+core.CredentialsPath+"/{name}/rotate", func(w http.ResponseWriter, r *http.Request) {
 		write(w, r, core.RotateCredentialResponse{Credential: cred})
 	})
-	mux.HandleFunc("DELETE "+core.CredentialsPath+"/{name}", func(w http.ResponseWriter, r *http.Request) {
-		write(w, r, core.RemoveCredentialResponse{Credential: cred})
-	})
+	if d.legacy {
+		// A pre-fix host registers /credentials/{name} without a method
+		// pattern and answers 405 to anything but DELETE, so it also
+		// matches GET /credentials/writable.
+		mux.HandleFunc(core.CredentialsPath+"/{name}", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodDelete {
+				record(r)
+				w.Header().Set("Allow", http.MethodDelete)
+				writeJSON(w, http.StatusMethodNotAllowed, core.ErrorResponse{
+					Error: core.NewError(core.CodeInvalidArgument, "method "+r.Method+" not allowed")})
+				return
+			}
+			write(w, r, core.RemoveCredentialResponse{Credential: cred})
+		})
+	} else {
+		mux.HandleFunc("DELETE "+core.CredentialsPath+"/{name}", func(w http.ResponseWriter, r *http.Request) {
+			write(w, r, core.RemoveCredentialResponse{Credential: cred})
+		})
+	}
 	mux.HandleFunc("GET "+core.StorePath, func(w http.ResponseWriter, r *http.Request) {
 		record(r)
 		writeJSON(w, http.StatusOK, d.status)
@@ -218,6 +237,13 @@ func TestCredsCheckedBeforePrompt(t *testing.T) {
 		term2 := &pwTerm{lines: []string{plantedCLI}}
 		if code, _, errOut := runCreds(c2, runOpts{term: term2}, Creds, args...); code != 0 || term2.reads != 1 || len(d2.writes()) != 1 {
 			t.Errorf("%s, no check route: exit %d, reads %d, writes %v: %s", args[0], code, term2.reads, d2.writes(), errOut)
+		}
+
+		d3 := &credsDaemon{bodies: map[string]string{}, legacy: true}
+		c3 := &Client{Dir: fakeDaemon(t, d3.handler())}
+		term3 := &pwTerm{lines: []string{plantedCLI}}
+		if code, _, errOut := runCreds(c3, runOpts{term: term3}, Creds, args...); code != 0 || term3.reads != 1 || len(d3.writes()) != 1 {
+			t.Errorf("%s, pre-fix host (405 on the check): exit %d, reads %d, writes %v: %s", args[0], code, term3.reads, d3.writes(), errOut)
 		}
 	}
 }

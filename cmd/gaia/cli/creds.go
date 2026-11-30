@@ -655,15 +655,17 @@ func (c *Client) RemoveCredential(ctx context.Context, name string) (core.Creden
 
 // CredentialsWritable connects, then asks the host whether a credential
 // write could proceed, so a command can stop before it asks for a secret.
-// A daemon without the route (HTTP 404) is not a refusal: the write itself
-// then reports any problem.
+// A daemon without the route is not a refusal: the write itself then
+// reports any problem. Such a daemon answers 404, or 405 where a pre-fix
+// host's methodless /credentials/{name} route (DELETE only) matches the
+// path.
 func (c *Client) CredentialsWritable(ctx context.Context) error {
 	if _, err := c.Connect(ctx); err != nil {
 		return err
 	}
 	var ok struct{}
 	status, err := c.do(ctx, http.MethodGet, core.CredentialsWritablePath, &ok)
-	if status == http.StatusNotFound {
+	if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
 		return nil
 	}
 	return err
