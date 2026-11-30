@@ -1,18 +1,28 @@
 name: ci
 
-# One job per push. A pull request shows the run of its head commit; there
-# is no pull_request trigger, which would run everything a second time.
+# One run per pull request to main, on its head commit. Nothing runs on a
+# push: not on a work branch, not on main after a merge. A change to
+# documents only runs nothing. Documents a test reads are not ignored:
+# README.md, SECURITY.md, CONTRIBUTING.md and docs/** (docs_test.go; and
+# internal/core/exitcode_test.go reads docs/contracts/launcher-v1.md).
 # macOS and the release build are checked by release.yml, on every release
 # candidate and dry run.
 on:
-  push:
-    branches: [main, "feature/**", "fix/**"]
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - ".metis/**"
+      - AGENTS.md
+      - CLAUDE.md
+      - OVERVIEW.md
+      - testdata/contract/README.md
+      - testdata/usage/README.md
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:

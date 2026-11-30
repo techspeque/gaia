@@ -43,8 +43,9 @@ Release archives are built for exactly six targets: darwin, linux and
 windows, each on amd64 and arm64, all with CGO off. `install.sh` covers
 darwin and linux. On Windows the daemon roles refuse to start for now.
 
-What CI checks, on every push, in one job on linux/amd64
-(`ubuntu-latest`):
+What CI checks, on every pull request to `main`, in one job on
+linux/amd64 (`ubuntu-latest`). A pull request that changes only documents
+no test reads runs nothing, and nothing runs on a push or after a merge:
 
 | Check | |
 |---|---|

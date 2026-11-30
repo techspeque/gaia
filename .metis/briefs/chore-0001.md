@@ -78,8 +78,56 @@ started for it and none for the branch push.
 
 ## Out-of-scope touches
 
-None yet.
+None.
 
 ## Report
 
-(the coder's)
+Files changed: `.github/workflows/ci.yml`, `README.md`, `CONTRIBUTING.md`.
+`.metis/adr/0012-open-source-distribution.md` is unchanged: none of its
+rules states a CI trigger (rule 3 is about releases and is unchanged).
+
+Trigger block, as committed:
+
+```yaml
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - ".metis/**"
+      - AGENTS.md
+      - CLAUDE.md
+      - OVERVIEW.md
+      - testdata/contract/README.md
+      - testdata/usage/README.md
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+```
+
+There is no `push` trigger. Jobs, job names, steps and `release.yml` are
+untouched, so every macOS job and build is unchanged.
+
+Documents read by tests or checks, which therefore still trigger CI:
+
+- `README.md`, `SECURITY.md`, `CONTRIBUTING.md` and everything under
+  `docs/`: `docs_test.go` (`TestDocsHoldNoRealIdentifiers`) reads each one.
+- `docs/contracts/launcher-v1.md`: `internal/core/exitcode_test.go` also
+  reads it.
+
+Ignored: `.metis/**` (no test reads the repository's `.metis/`;
+`cmd/gaia/metis_test.go` builds its own in a temp dir), and `AGENTS.md`,
+`CLAUDE.md`, `OVERVIEW.md` and the two testdata READMEs (comments
+mention them, but no test reads them). The Markdown files are listed by
+name, not as `**.md`. `paths-ignore` cannot take exceptions (`!` only
+works in `paths`), so a new Markdown file triggers CI until someone adds it here.
+
+Validation: the session could not run `actionlint` or a YAML parser
+because the permission mode blocked them. Checked by a careful read:
+indentation, list syntax and the `${{ }}` expression. The
+operating session should run `actionlint` if it is available.
+
+Wording: "CI green" in CONTRIBUTING's release steps now means the merged
+pull request's CI, because no run happens on `main` after a merge. A
+search for "every push" in README, CONTRIBUTING, docs/, .github/ and the
+ADRs finds nothing.
