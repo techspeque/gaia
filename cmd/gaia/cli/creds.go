@@ -299,6 +299,10 @@ func credsAdd(args []string, env Env) int {
 	if err := core.ValidCredentialMeta(k, provider, client); err != nil {
 		return credsUsageError(env, cmd+": "+errMessage(err))
 	}
+	// Before the prompt, so no secret is typed for a write that must fail.
+	if err := env.Client.CredentialsWritable(context.Background()); err != nil {
+		return credsFail(env, err)
+	}
 	secret, err := readSecret(env, "Secret for "+name+": ", false)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "gaia: "+cmd+": "+err.Error())
@@ -345,6 +349,9 @@ func credsRotate(args []string, env Env) int {
 	exp, err := parseExpires(expires)
 	if err != nil {
 		return credsUsageError(env, cmd+": "+err.Error())
+	}
+	if err := env.Client.CredentialsWritable(context.Background()); err != nil {
+		return credsFail(env, err)
 	}
 	secret, err := readSecret(env, "New secret for "+name+": ", false)
 	if err != nil {
@@ -644,6 +651,24 @@ func (c *Client) RemoveCredential(ctx context.Context, name string) (core.Creden
 	}
 	_, err := c.do(ctx, http.MethodDelete, core.CredentialPath(name), &r)
 	return r.Credential, err
+}
+
+// CredentialsWritable connects, then asks the host whether a credential
+// write could proceed, so a command can stop before it asks for a secret.
+// A daemon without the route is not a refusal: the write itself then
+// reports any problem. Such a daemon answers 404, or 405 where a pre-fix
+// host's methodless /credentials/{name} route (DELETE only) matches the
+// path.
+func (c *Client) CredentialsWritable(ctx context.Context) error {
+	if _, err := c.Connect(ctx); err != nil {
+		return err
+	}
+	var ok struct{}
+	status, err := c.do(ctx, http.MethodGet, core.CredentialsWritablePath, &ok)
+	if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
+		return nil
+	}
+	return err
 }
 
 // StoreStatus connects, then reports the credential store's state.

@@ -33,6 +33,11 @@ type LocalSessions struct {
 	// environment of a session started without a profile, and the base of
 	// one started with a profile (profileEnv).
 	Env func() []string
+	// SessionPath, when set, builds the PATH of every session around the
+	// PATH of Env (named directories first, defaults last), checked at
+	// each start; a named directory that fails its check refuses the
+	// start before anything is recorded.
+	SessionPath *SessionPath
 	// Registrar, when set, is given a start request's secret before
 	// anything else is done with the request, so no log line shows it.
 	Registrar core.SecretRegistrar
@@ -83,9 +88,9 @@ func (l *LocalSessions) StartSession(ctx context.Context, r core.NodeStartReques
 	if err := r.Validate(); err != nil {
 		return core.NodeSession{}, err
 	}
-	var env []string
-	if l.Env != nil {
-		env = l.Env()
+	env, _, err := l.sessionEnv()
+	if err != nil {
+		return core.NodeSession{}, err
 	}
 	spec := StartSpec{
 		ID: r.ID, Mode: r.Mode, Argv: r.Argv, WorkDir: l.WorkDir, Env: env,
@@ -357,6 +362,7 @@ func SessionHandler(s *LocalSessions, reg core.SecretRegistrar, check PeerCheck,
 		fw.Finish()
 	})
 	mux.HandleFunc("GET "+core.NodeSessionsPath+"/{id}/tty", serveTTY(s, log))
+	mux.HandleFunc("GET "+core.NodeClientsPath, clientsHandler(s, log))
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, core.NewError(core.CodeNotFound, "no such endpoint"))
 	})

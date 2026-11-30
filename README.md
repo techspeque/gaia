@@ -104,6 +104,8 @@ control server differs.
 GAIA_AUTHKEY=tskey-auth-… gaia host --tailnet --allow you@example.com
 
 # Headscale, or any other control server
+mkdir -p -m 700 ~/.config/gaia                    # 0700: the key file lives here too
+(umask 077; printf '%s' "$KEY" > ~/.config/gaia/authkey)   # 0600
 gaia host --tailnet --control-url https://headscale.example.com \
   --auth-key-file ~/.config/gaia/authkey --allow tag:gaia
 ```
@@ -114,6 +116,10 @@ gaia host --tailnet --control-url https://headscale.example.com \
   `headscale preauthkeys create`. Gaia reads it from `$GAIA_AUTHKEY` or
   `$TS_AUTHKEY`, or from `--auth-key-file PATH` (the file must not be group
   or other readable). It is never a command-line argument and never logged.
+  Make `~/.config/gaia` yourself at mode 0700, as above: the credential
+  store's key file goes in the same directory, and Gaia refuses that
+  directory if group or others have any access (a plain `mkdir` under a
+  umask of 002 gives 0775; fix one with `chmod 700 ~/.config/gaia`).
   After the first join the node key lives in the state directory
   (`<state>/tsnet`), and later starts need no auth key.
 - **Allowlist.** Every tailnet request is checked against the identity the
@@ -205,6 +211,12 @@ gaia node --host gaia-studio
 - **Removing a machine.** `gaia nodes remove NAME` removes a retired
   machine. A node still running registers again at its next heartbeat, so
   stop `gaia node` on it first.
+- **Where a node finds the agents.** `gaia nodes clients [-o text|json]`
+  shows, for every node and each agent client (`claude`, `opencode`), the
+  program a session started now would run and what found it (`named`,
+  `path` or `default`; see [The session's PATH](#the-sessions-path)), or
+  "not found" with the directories searched. It starts nothing. A node that
+  is offline or too old to answer is one `unavailable` row saying why.
 
 ## Running Metis agents on a node
 
@@ -274,6 +286,12 @@ agents:
              opencode, run, --model, "{model}", "{prompt}"]
 ```
 
+- **`--model` for opencode** names an `openai/` model (here through
+  `model: openai/…`, which Metis puts in `{model}`). Without one,
+  `opencode run` may pick a free default model from another provider and
+  answer with it, so the profile's lent credential is never used and
+  nothing says so. Always pass `-m openai/<model>` (or `--model`) under an
+  OpenAI profile, subscription or API key.
 - **`NODE`** is a name from the `NAME` column of `gaia nodes`. Each agent
   can name a different node, so the coder and the reviewer of one slice can
   run on different machines.
@@ -291,7 +309,8 @@ agents:
   commits before `gaia run` returns, and Metis then reads the ledger from
   them. Gaia never writes to `.metis/`.
 - **On each node** the agent CLI must be installed, and `metis` and `git`
-  must be on `PATH`. The agent needs no sign-in there: with `--profile` the
+  must be on `PATH` (see [The session's PATH](#the-sessions-path) for a
+  node run as a service). The agent needs no sign-in there: with `--profile` the
   session gets the lent credential and its own private configuration
   directory, and none of the node's own logins, provider variables or
   client settings. The node user needs push access to the repository.
@@ -351,8 +370,10 @@ directory, when the first credential is added, and opens the store from it
 by itself at every start, so a host restarted after a reboot needs no one.
 It must lie outside the state directory: a backup of the state directory
 alone opens no credential, so back the key file up separately. A key file
-that is group- or world-readable, owned by another user or inside the
-state directory is refused. Anyone who can read your user's files can read
+or key file directory that grants group or others any access, is owned by
+another user or lies inside the state directory is refused; if you make
+the directory yourself, make it 0700 (`mkdir -m 700`). `gaia creds add`
+and `rotate` check this before they ask for the secret. Anyone who can read your user's files can read
 the key file, and so the store.
 
 ### The passphrase option
@@ -429,7 +450,10 @@ gaia service uninstall
   install; install refuses a state directory with no tailnet state.
 - The unit runs this binary with an absolute `--state` (default as for the
   daemon), and carries only `XDG_RUNTIME_DIR` and `TMPDIR` from your shell,
-  so `gaia` commands in it find the daemon's socket.
+  which decide where the daemon's socket is. `gaia` commands in any shell
+  of yours find it, with or without those variables: they look in each
+  place a daemon of your user may listen (`$XDG_RUNTIME_DIR/gaia`, on Linux
+  `/run/user/<uid>/gaia`, then `$TMPDIR/gaia-<uid>` and `/tmp/gaia-<uid>`).
 - Installing twice changes nothing and says so; installing with other flags
   rewrites the unit and restarts the service. Gaia marks every unit it
   writes and refuses to overwrite or remove one it did not write.
@@ -443,6 +467,50 @@ gaia service uninstall
   log out and starts again when you next log in. After a reboot it starts
   at your login, not at boot.
 - Windows is not supported yet.
+
+### The session's PATH
+
+A service gets the system's short PATH, not your shell's, and `claude` and
+`opencode` install themselves under your home directory. So a node builds
+every session's PATH in this order:
+
+1. **named:** each directory you give with `--session-path DIR`, in the
+   order given;
+2. **path:** the PATH the node's own environment has, unchanged (what
+   `which` answers in the service's environment; nothing reads your shell
+   profile);
+3. **default:** `~/.local/bin` (claude) and `~/.opencode/bin` (opencode),
+   each only when it exists, is owned by you and is not writable by group
+   or others; one that fails is left out.
+
+So a directory you name wins over a system one, and a default never does.
+A directory already earlier in the list is not repeated.
+`gaia nodes clients` shows what each node finds, and by which step.
+
+`--session-path` is repeatable and takes two kinds of value, on
+`gaia node`, `gaia host --node` or `gaia service install` (which writes it
+into the unit):
+
+- **`DIR`**: an absolute directory put first, before the node's PATH;
+- **`none`**: leaves the defaults out. It may be combined with `DIR`.
+
+```sh
+gaia service install node --host gaia-studio --session-path /opt/agents/bin                          # /opt/agents/bin, then PATH, then the defaults
+gaia service install node --host gaia-studio --session-path /opt/agents/bin --session-path none      # /opt/agents/bin, then PATH
+gaia service install node --host gaia-studio --session-path none                                     # PATH only
+```
+
+The word `default` is no longer taken: the defaults are there unless
+`none` says otherwise, and `--session-path default` is refused saying so.
+
+A directory you name must be absolute, owned by you and not writable by
+group or others (`chmod go-w DIR`). One that is not refuses the install
+and the daemon's start, saying why; if it goes bad later, session starts
+are refused, saying why, until it is fixed. It is never skipped quietly. The checks run again at every session start, so a client
+installed after the daemon started is found without a restart.
+
+When the agent is still not found, the error lists every directory of the
+session's PATH that was searched.
 
 ## Footprint
 

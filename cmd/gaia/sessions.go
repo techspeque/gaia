@@ -82,6 +82,21 @@ func openSessions(ctx context.Context, state, name string, reporter node.Reporte
 	return m, &node.LocalSessions{Manager: m, WorkDir: home, Env: os.Environ, Registrar: reg, Forwarder: fwd}, fwd, nil
 }
 
+// sessionPathUsage is the help of --session-path, on every daemon command.
+const sessionPathUsage = "directory put before the node's own PATH in every session's PATH, repeatable, in order: an absolute DIR, owned by this user and not group or other writable; " +
+	"or none, which leaves out the defaults (~/.local/bin and ~/.opencode/bin, added after the node's PATH, each when it exists and passes the same checks). " +
+	"`gaia nodes clients` shows where each node finds each client"
+
+// sessionPath builds the node.SessionPath of the --session-path values for
+// this user, whose home directory home returns.
+func sessionPath(values []string, home func() (string, error)) (*node.SessionPath, error) {
+	h, err := home()
+	if err != nil {
+		return nil, fmt.Errorf("--session-path: no home directory: %w", err)
+	}
+	return node.NewSessionPath(values, h, os.Getuid())
+}
+
 // sessionRouter is the host's host.NodeRouter: the host's own node
 // in-process, any other node over the tailnet.
 type sessionRouter struct {

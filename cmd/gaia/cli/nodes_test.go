@@ -2,15 +2,26 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
+	"regexp"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/techspeque/gaia/internal/core"
+	"github.com/techspeque/gaia/internal/host"
+	"github.com/techspeque/gaia/internal/node"
+	"github.com/techspeque/gaia/internal/store"
 )
 
 // nodesFixture is the recorded `gaia nodes -o json`, relative to this package.
@@ -196,4 +207,308 @@ func TestNodesUsage(t *testing.T) {
 			t.Errorf("%q: stdout %q", args, out.String())
 		}
 	}
+}
+
+// clientsFixture is the recorded `gaia nodes clients -o json`.
+const clientsFixture = "../../../testdata/contract/gaia/api-v1/node-clients.json"
+
+func readClientsFixture(t *testing.T) ([]byte, core.ListNodeClientsResponse) {
+	t.Helper()
+	b, err := os.ReadFile(clientsFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var l core.ListNodeClientsResponse
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&l); err != nil {
+		t.Fatalf("fixture does not decode as core.ListNodeClientsResponse: %v", err)
+	}
+	return b, l
+}
+
+// The writer gives the fixture back byte for byte, and the fixture has
+// every field the types encode, with the same JSON types.
+func TestClientsFixture(t *testing.T) {
+	want, l := readClientsFixture(t)
+	var got bytes.Buffer
+	if err := writeClientsJSON(&got, l); err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != string(want) {
+		t.Errorf("gaia nodes clients -o json differs from the fixture\ngot:\n%s\nwant:\n%s", got.String(), want)
+	}
+	var raw struct {
+		Nodes []json.RawMessage `json:"nodes"`
+	}
+	if err := json.Unmarshal(want, &raw); err != nil {
+		t.Fatal(err)
+	}
+	zeroRow, _ := json.Marshal(core.NodeClients{Clients: []core.NodeClient{}})
+	zeroClient, _ := json.Marshal(core.NodeClient{Searched: []string{}})
+	for _, r := range raw.Nodes {
+		if got, want := jsonKinds(t, r), jsonKinds(t, zeroRow); !reflect.DeepEqual(got, want) {
+			t.Errorf("fixture row fields %v, core.NodeClients encodes %v", sortedPairs(got), sortedPairs(want))
+		}
+		var row struct {
+			Clients []json.RawMessage `json:"clients"`
+		}
+		_ = json.Unmarshal(r, &row)
+		for _, c := range row.Clients {
+			if got, want := jsonKinds(t, c), jsonKinds(t, zeroClient); !reflect.DeepEqual(got, want) {
+				t.Errorf("fixture client fields %v, core.NodeClient encodes %v", sortedPairs(got), sortedPairs(want))
+			}
+		}
+	}
+}
+
+// columns splits a table line on the tabwriter's padding.
+func columns(line string) []string {
+	return regexp.MustCompile(`  +`).Split(strings.TrimSpace(line), -1)
+}
+
+func TestClientsText(t *testing.T) {
+	_, l := readClientsFixture(t)
+	var out bytes.Buffer
+	if err := writeClientsText(&out, l); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{
+		{"NODE", "CLIENT", "PATH", "FOUND BY"},
+		{"gaia-studio", "claude", "/opt/agents/bin/claude", "named"},
+		{"gaia-studio", "opencode", "not found (searched /opt/agents/bin, /usr/local/bin, /usr/bin, /bin, /home/user/.local/bin)", "-"},
+		{"node-b", "-", `unavailable: node "node-b" is offline (last seen 2026-11-27T14:00:00Z)`, "-"},
+	}
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	if len(lines) != len(want) {
+		t.Fatalf("table:\n%s", out.String())
+	}
+	for i, line := range lines {
+		if got := columns(line); !slices.Equal(got, want[i]) {
+			t.Errorf("line %d: %q, want %q", i, got, want[i])
+		}
+	}
+	out.Reset()
+	if err := writeClientsText(&out, core.ListNodeClientsResponse{}); err != nil || out.String() != "no nodes registered\n" {
+		t.Errorf("empty: %q %v", out.String(), err)
+	}
+}
+
+// Argument errors fail before any connection.
+func TestNodesClientsUsage(t *testing.T) {
+	for _, args := range [][]string{{"-o", "yaml"}, {"--bogus"}, {"extra"}} {
+		code, out, errOut := runCmd(Nodes, &Client{Dir: t.TempDir()}, append([]string{"clients"}, args...)...)
+		if code != int(core.ExitUsage) || out != "" || !strings.HasPrefix(errOut, "gaia: gaia nodes clients: ") ||
+			!strings.Contains(errOut, clientsUsage) {
+			t.Errorf("%q: exit %d, stdout %q, stderr %q", args, code, out, errOut)
+		}
+	}
+	code, _, errOut := runCmd(Nodes, &Client{Dir: t.TempDir()}, "clients", "-h")
+	if code != 0 || !strings.Contains(errOut, clientsUsage) {
+		t.Errorf("-h: exit %d, stderr %q", code, errOut)
+	}
+}
+
+// binDir makes a directory only this user may write, holding a fake
+// program for each name: a file that is never run.
+func binDir(t *testing.T, dir string, names ...string) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// clientsRouter routes each node by name; any other is unreachable.
+type clientsRouter map[string]host.NodeSessions
+
+func (r clientsRouter) Route(n core.Node) (host.NodeSessions, error) {
+	if ns, ok := r[n.Name]; ok {
+		return ns, nil
+	}
+	return nil, errors.New("no route in this test")
+}
+
+// `gaia nodes clients` against a real host with two nodes in process: one
+// finds claude in a named directory, one (over the node API) in a
+// default; opencode is nowhere and lists what was searched; an offline
+// node and a node without the route are unavailable; the exit is 0 and
+// the JSON has the fixture's keys. The clients are files never run.
+func TestNodesClientsAgainstHost(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("the node runs on linux and darwin")
+	}
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	now := time.Date(2026, 11, 27, 14, 0, 0, 0, time.UTC)
+	router := clientsRouter{}
+	srv := host.New(st, host.Options{Now: func() time.Time { return now }, Nodes: router})
+	register := func(name string) {
+		t.Helper()
+		_, err := srv.Register(ctx, core.RegisterNodeRequest{Name: name, TailnetIdentity: "id-" + name,
+			OS: "linux", Arch: "amd64", GaiaVersion: "0.1.0", APIVersion: core.APIVersion})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	register("node-off")
+	now = now.Add(24 * time.Hour)
+	register("node-a")
+	register("node-b")
+	register("node-old")
+
+	uid := os.Getuid()
+	system := t.TempDir()
+	env := func() []string { return []string{"PATH=" + system} }
+	named := binDir(t, filepath.Join(t.TempDir(), "named"), "claude")
+	spA, err := node.NewSessionPath([]string{named}, t.TempDir(), uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	homeB := t.TempDir()
+	defB := binDir(t, filepath.Join(homeB, ".local", "bin"), "claude")
+	spB, err := node.NewSessionPath(nil, homeB, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admit := func(context.Context, string) error { return nil }
+	apiB := httptest.NewServer(node.SessionHandler(&node.LocalSessions{WorkDir: t.TempDir(), Env: env, SessionPath: spB}, nil, admit, nil))
+	defer apiB.Close()
+	apiOld := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusNotFound, core.ErrorResponse{Error: core.NewError(core.CodeNotFound, "no such endpoint")})
+	}))
+	defer apiOld.Close()
+	router["node-a"] = &node.LocalSessions{WorkDir: t.TempDir(), Env: env, SessionPath: spA}
+	router["node-b"] = &node.SessionClient{HTTP: apiB.Client(), BaseURL: apiB.URL}
+	router["node-old"] = &node.SessionClient{HTTP: apiOld.Client(), BaseURL: apiOld.URL}
+	c := &Client{Dir: fakeDaemon(t, srv.Handler())}
+
+	code, out, errOut := runCmd(Nodes, c, "clients", "-o", "json")
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errOut)
+	}
+	fixture, _ := readClientsFixture(t)
+	if got, want := jsonKeys(t, []byte(out)), jsonKeys(t, fixture); !slices.Equal(got, want) {
+		t.Errorf("keys %v, fixture %v", got, want)
+	}
+	var l core.ListNodeClientsResponse
+	if err := json.Unmarshal([]byte(out), &l); err != nil {
+		t.Fatal(err)
+	}
+	type key struct{ node, client string }
+	got := map[key]core.NodeClient{}
+	rows := map[string]core.NodeClients{}
+	for _, r := range l.Nodes {
+		rows[r.Node] = r
+		for _, cl := range r.Clients {
+			got[key{r.Node, cl.Client}] = cl
+		}
+	}
+	if cl := got[key{"node-a", "claude"}]; !cl.Found || cl.FoundBy != core.FoundNamed || cl.Path != filepath.Join(named, "claude") {
+		t.Errorf("node-a claude: %+v", cl)
+	}
+	if cl := got[key{"node-b", "claude"}]; !cl.Found || cl.FoundBy != core.FoundDefault || cl.Path != filepath.Join(defB, "claude") {
+		t.Errorf("node-b claude: %+v", cl)
+	}
+	if cl := got[key{"node-a", "opencode"}]; cl.Found || !slices.Equal(cl.Searched, []string{named, system}) {
+		t.Errorf("node-a opencode: %+v", cl)
+	}
+	if cl := got[key{"node-b", "opencode"}]; cl.Found || !slices.Equal(cl.Searched, []string{system, defB}) {
+		t.Errorf("node-b opencode: %+v", cl)
+	}
+	for name, want := range map[string]string{"node-off": "is offline", "node-old": "too old to report its clients"} {
+		if r := rows[name]; r.State != core.ClientsUnavailable || !strings.Contains(r.Reason, want) {
+			t.Errorf("%s: %+v, want unavailable saying %q", name, r, want)
+		}
+	}
+
+	code, out, errOut = runCmd(Nodes, c, "clients")
+	if code != 0 || !strings.Contains(out, "FOUND BY") || !strings.Contains(out, filepath.Join(named, "claude")) ||
+		!strings.Contains(out, "unavailable: ") {
+		t.Errorf("text: exit %d\n%s%s", code, out, errOut)
+	}
+}
+
+// A registered node that accepts the request but never answers is an
+// unavailable row, and `gaia nodes clients` exits 0: the host's lookup,
+// at its default timeout, gives up before the CLI's default timeout.
+func TestNodesClientsUnresponsiveNode(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	router := clientsRouter{}
+	srv := host.New(st, host.Options{Nodes: router})
+	if _, err := srv.Register(ctx, core.RegisterNodeRequest{Name: "node-slow", TailnetIdentity: "id-node-slow",
+		OS: "linux", Arch: "amd64", GaiaVersion: "0.1.0", APIVersion: core.APIVersion}); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	api := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer api.Close()
+	defer close(release)
+	router["node-slow"] = &node.SessionClient{HTTP: api.Client(), BaseURL: api.URL}
+	c := &Client{Dir: fakeDaemon(t, srv.Handler())}
+
+	code, out, errOut := runCmd(Nodes, c, "clients", "-o", "json")
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errOut)
+	}
+	var l core.ListNodeClientsResponse
+	if err := json.Unmarshal([]byte(out), &l); err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Nodes) != 1 || l.Nodes[0].State != core.ClientsUnavailable || !strings.Contains(l.Nodes[0].Reason, "did not answer") {
+		t.Errorf("rows %+v, want node-slow unavailable saying it did not answer", l.Nodes)
+	}
+}
+
+// jsonKeys is the set of object keys, by depth path, in a JSON document.
+func jsonKeys(t *testing.T, b []byte) []string {
+	t.Helper()
+	var v any
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	set := map[string]bool{}
+	var walk func(prefix string, v any)
+	walk = func(prefix string, v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, e := range x {
+				set[prefix+"."+k] = true
+				walk(prefix+"."+k, e)
+			}
+		case []any:
+			for _, e := range x {
+				walk(prefix+"[]", e)
+			}
+		}
+	}
+	walk("", v)
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
 }

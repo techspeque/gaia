@@ -180,6 +180,27 @@ func TestNoDaemon(t *testing.T) {
 	}
 }
 
+// TestDefaultDirsSearched: with no Client.Dir the client finds a daemon in
+// any of the default directories, not only the first, as when the service
+// was installed from a shell with another XDG_RUNTIME_DIR.
+func TestDefaultDirsSearched(t *testing.T) {
+	empty := shortDir(t)
+	if err := os.Mkdir(empty, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir := fakeDaemon(t, daemonAt(core.APIVersion, "1.0.0", nil))
+	old := defaultDirs
+	defaultDirs = func() []string { return []string{empty, dir} }
+	t.Cleanup(func() { defaultDirs = old })
+	if code, _, errOut := runNodes(&Client{}, time.Now()); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	// A set Dir is the only one tried.
+	if code, _, _ := runNodes(&Client{Dir: empty}, time.Now()); code != int(core.ExitNoDaemon) {
+		t.Errorf("Client.Dir set: exit %d, want %d", code, core.ExitNoDaemon)
+	}
+}
+
 func TestUnsafeRuntimeDirIsNotNoDaemon(t *testing.T) {
 	dir := fakeDaemon(t, daemonAt(core.APIVersion, "1.0.0", nil))
 	if err := os.Chmod(dir, 0o755); err != nil {

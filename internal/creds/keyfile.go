@@ -67,6 +67,22 @@ func (k KeyFile) KEK([]byte) ([]byte, error) {
 	return k.read()
 }
 
+// Check reports, changing nothing, whether NewKEK could use the key file:
+// the place, directory and, when the file exists, file checks of NewKEK.
+// A missing directory or file is not an error, as NewKEK creates them.
+// The key read is wiped.
+func (k KeyFile) Check() error {
+	if err := k.checkPlace(); err != nil {
+		return err
+	}
+	key, err := k.read()
+	clear(key)
+	if errors.Is(err, ErrNoKey) {
+		return nil
+	}
+	return err
+}
+
 // checkPlace refuses a key file path that is empty, relative, or inside
 // the state directory, symlinks resolved as far as the paths exist.
 func (k KeyFile) checkPlace() error {

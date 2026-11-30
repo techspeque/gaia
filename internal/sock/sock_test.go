@@ -355,3 +355,87 @@ func TestDialRefusesUnsafeDir(t *testing.T) {
 	_, err = Dial(context.Background(), link)
 	wantCode(t, err, core.CodeInvalidArgument)
 }
+
+// TestDirs: every runtime directory a daemon of this user may listen in,
+// Dir() first, no duplicates.
+func TestDirs(t *testing.T) {
+	cases := []struct {
+		name, xdg, goos, tmp string
+		want                 []string
+	}{
+		{"linux with XDG", "/run/user/1000", "linux", "/tmp",
+			[]string{"/run/user/1000/gaia", "/tmp/gaia-1000"}},
+		{"linux without XDG", "", "linux", "/tmp",
+			[]string{"/tmp/gaia-1000", "/run/user/1000/gaia"}},
+		{"linux, other XDG and TMPDIR", "/x/rt", "linux", "/var/tmp",
+			[]string{"/x/rt/gaia", "/var/tmp/gaia-1000", "/run/user/1000/gaia", "/tmp/gaia-1000"}},
+		{"darwin with TMPDIR", "", "darwin", "/var/folders/ab/T/",
+			[]string{"/var/folders/ab/T/gaia-1000", "/tmp/gaia-1000"}},
+		{"darwin with XDG", "/x/rt", "darwin", "/tmp",
+			[]string{"/x/rt/gaia", "/tmp/gaia-1000"}},
+	}
+	for _, c := range cases {
+		got := dirs(c.xdg, c.goos, 1000, c.tmp)
+		if strings.Join(got, " ") != strings.Join(c.want, " ") {
+			t.Errorf("%s: dirs = %q, want %q", c.name, got, c.want)
+		}
+	}
+	for _, xdg := range []string{"/run/user/1000", ""} {
+		t.Setenv("XDG_RUNTIME_DIR", xdg)
+		if got := Dirs(); got[0] != Dir() {
+			t.Errorf("XDG_RUNTIME_DIR=%q: Dirs()[0] = %q, want Dir() %q", xdg, got[0], Dir())
+		}
+	}
+}
+
+// TestDialAnyLaterDir: a daemon in the second directory is reached when
+// the first has none, as when the service was started with another
+// XDG_RUNTIME_DIR than the caller's.
+func TestDialAnyLaterDir(t *testing.T) {
+	missing := runtimeDir(t)
+	dir := runtimeDir(t)
+	serveOK(mustListen(t, dir, Options{}))
+	c, err := DialAny(context.Background(), []string{missing, dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	b, err := io.ReadAll(c)
+	if err != nil || string(b) != "ok" {
+		t.Errorf("read %q, %v", b, err)
+	}
+	if _, err := os.Lstat(missing); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("DialAny created the missing directory: %v", err)
+	}
+}
+
+// TestDialAnyNoDaemon: when none answers, the first directory's
+// ErrNoDaemon.
+func TestDialAnyNoDaemon(t *testing.T) {
+	a, b := runtimeDir(t), runtimeDir(t)
+	_, err := DialAny(context.Background(), []string{a, b})
+	if !errors.Is(err, ErrNoDaemon) || !strings.Contains(err.Error(), a) {
+		t.Errorf("err = %v, want ErrNoDaemon naming %s", err, a)
+	}
+	if _, err := DialAny(context.Background(), nil); !errors.Is(err, ErrNoDaemon) {
+		t.Errorf("no dirs: %v, want ErrNoDaemon", err)
+	}
+}
+
+// TestDialAnyKeepsChecks: a live daemon in a group-readable directory is
+// still refused, and the refusal is reported over another directory's
+// ErrNoDaemon.
+func TestDialAnyKeepsChecks(t *testing.T) {
+	missing := runtimeDir(t)
+	dir := runtimeDir(t)
+	serveOK(mustListen(t, dir, Options{}))
+	if err := os.Chmod(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	_, err := DialAny(context.Background(), []string{missing, dir})
+	wantCode(t, err, core.CodeInvalidArgument)
+	if errors.Is(err, ErrNoDaemon) {
+		t.Error("an unsafe directory is reported as no daemon")
+	}
+}

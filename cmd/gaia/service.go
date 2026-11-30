@@ -209,6 +209,8 @@ func parseServiceArgs(args []string, goos string, getenv func(string) string, ho
 	controlURL := fs.String("control-url", "", "tailnet control server URL")
 	fs.Bool("join", false, "refused: join once by hand before installing")
 	fs.String("auth-key-file", "", "refused: the service is given no auth key")
+	var pathValues stringList
+	fs.Var(&pathValues, "session-path", sessionPathUsage)
 	var (
 		withNode, withTailnet *bool
 		allow                 stringList
@@ -270,6 +272,24 @@ func parseServiceArgs(args []string, goos string, getenv func(string) string, ho
 		if err := core.ValidNodeName(*nameFlag); err != nil {
 			fmt.Fprintf(stderr, "gaia service install %s: --name: %s\n", sa.role, err.(*core.Error).Message)
 			return sa, 2
+		}
+	}
+	if len(pathValues) > 0 {
+		if sa.role == "host" && !*withNode {
+			fmt.Fprintln(stderr, "gaia service install host: --session-path needs --node")
+			return sa, 2
+		}
+		// Checked now, as the daemon will: a refused directory refuses the
+		// install, not the service's start.
+		if _, err := sessionPath(pathValues, home); err != nil {
+			fmt.Fprintf(stderr, "gaia service install %s: %v\n", sa.role, err)
+			return sa, 1
+		}
+		for _, v := range pathValues {
+			if filepath.IsAbs(v) {
+				v = filepath.Clean(v)
+			}
+			sa.flags = append(sa.flags, "--session-path="+v)
 		}
 	}
 

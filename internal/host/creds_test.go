@@ -411,6 +411,82 @@ func TestPassphraseLocksAcrossRestart(t *testing.T) {
 	noPlanted(t, "host log", e.log.Bytes(), pass, "wrong")
 }
 
+// TestCredentialsWritable: the writable route gives, before any secret is
+// sent, the error a write would give, and changes nothing: no key file or
+// directory is made and the store stays locked.
+func TestCredentialsWritable(t *testing.T) {
+	ctx := context.Background()
+	e := newCredEnv(t)
+	s, stop := e.start(t)
+	h := s.Handler()
+	get := func() (int, string) {
+		code, body := sendWire(t, h, "", http.MethodGet, core.CredentialsWritablePath, nil)
+		return code, string(body)
+	}
+	dir := filepath.Dir(e.kf.Path)
+	if code, body := get(); code != http.StatusOK {
+		t.Fatalf("empty store, no key file directory: %d %s", code, body)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal("the check made the key file directory")
+	}
+	// The directory left by hand at 0775, as found on a gate machine.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := get(); code == http.StatusOK || !strings.Contains(body, "chmod go-rwx") {
+		t.Errorf("key file directory 0775: %d %s", code, body)
+	}
+	if _, err := os.Stat(e.kf.Path); !errors.Is(err, fs.ErrNotExist) {
+		t.Error("the check made a key file")
+	}
+	if st, _ := s.StoreStatus(ctx); !st.Locked {
+		t.Error("the check unlocked the store")
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := get(); code != http.StatusOK {
+		t.Fatalf("key file directory 0700: %d %s", code, body)
+	}
+	if _, err := s.AddCredential(ctx, addReq("k", plantedCred), "gaia-host"); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := get(); code != http.StatusOK {
+		t.Errorf("unlocked store: %d %s", code, body)
+	}
+	stop()
+
+	// A store sealed with a key file that is gone.
+	if err := os.Rename(e.kf.Path, e.kf.Path+".bak"); err != nil {
+		t.Fatal(err)
+	}
+	s2, stop2 := e.start(t)
+	h = s2.Handler()
+	if code, body := get(); code != http.StatusServiceUnavailable {
+		t.Errorf("key file gone: %d %s", code, body)
+	}
+	stop2()
+	if err := os.Rename(e.kf.Path+".bak", e.kf.Path); err != nil {
+		t.Fatal(err)
+	}
+
+	// A passphrase store after a restart: locked.
+	s3, stop3 := e.start(t)
+	if _, err := s3.SetPassphrase(ctx, core.NewSecret("pw")); err != nil {
+		t.Fatal(err)
+	}
+	stop3()
+	s4, _ := e.start(t)
+	h = s4.Handler()
+	if code, body := get(); code != http.StatusServiceUnavailable || !strings.Contains(body, "unlock") {
+		t.Errorf("locked passphrase store: %d %s", code, body)
+	}
+}
+
 // TestPassphraseOnFreshStore: a passphrase set before any credential seals
 // the store under it, and no key file is ever made.
 func TestPassphraseOnFreshStore(t *testing.T) {

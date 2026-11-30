@@ -164,23 +164,11 @@ func resolveClient(argv0 string, env []string, workDir string) (string, error) {
 		}
 		return p, nil
 	}
-	path := ""
-	for i := len(env) - 1; i >= 0; i-- {
-		if v, ok := strings.CutPrefix(env[i], "PATH="); ok {
-			path = v
-			break
-		}
-	}
-	for _, dir := range filepath.SplitList(path) {
-		if dir == "" {
-			dir = "."
-		}
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(workDir, dir)
-		}
+	path := envPath(env)
+	for _, dir := range pathDirs(path, workDir) {
 		if p := filepath.Join(dir, argv0); isExec(p) {
 			return p, nil
 		}
 	}
-	return "", notFound("not found in the session's PATH")
+	return "", notFound("not found in the session's PATH (" + searchedPath(path, workDir) + ")")
 }

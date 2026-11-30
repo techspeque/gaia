@@ -90,6 +90,8 @@ func runHost(args []string, stderr io.Writer, goos string) int {
 	beat := fs.Duration("heartbeat-interval", host.DefaultHeartbeatInterval, "how often nodes heartbeat")
 	missed := fs.Int("missed-heartbeats", host.DefaultMissedHeartbeats, "heartbeats a node may miss before it is offline")
 	lendWait := fs.Duration("credential-wait", host.DefaultLendWait, "how long a profile session start waits for a free credential of the profile's pool")
+	var pathValues stringList
+	fs.Var(&pathValues, "session-path", sessionPathUsage+"; needs --node")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -124,6 +126,18 @@ func runHost(args []string, stderr io.Writer, goos string) int {
 		if len(set) > 0 {
 			fmt.Fprintf(stderr, "gaia host: %s needs --tailnet\n", strings.Join(set, ", "))
 			return 2
+		}
+	}
+	var sp *node.SessionPath
+	if len(pathValues) > 0 && !*withNode {
+		fmt.Fprintln(stderr, "gaia host: --session-path needs --node")
+		return 2
+	}
+	if *withNode {
+		var err error
+		if sp, err = sessionPath(pathValues, os.UserHomeDir); err != nil {
+			fmt.Fprintf(stderr, "gaia host: %v\n", err)
+			return 1
 		}
 	}
 	state := *stateFlag
@@ -212,6 +226,7 @@ func runHost(args []string, stderr io.Writer, goos string) int {
 		}
 		defer fwd.Close()
 		defer mgr.Close()
+		local.SessionPath = sp
 		router.local = local
 		go mgr.Run(ctx)
 	}
