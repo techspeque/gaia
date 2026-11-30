@@ -10,7 +10,7 @@ slices:
       plan: .metis/plans/phase-0-plan.md
       plan_section: 'Workstream 0.8: Release pipeline and install script'
       coded: true
-      reviewed: false
+      reviewed: true
       review_cycles: 0
       notes: 'Decided by the Human on 2026-11-30. The brief is written and committed (.metis/briefs/<this slice>.md): follow it.'
       created: "2026-11-30"
