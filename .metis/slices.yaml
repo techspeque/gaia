@@ -10,7 +10,7 @@ slices:
       plan: .metis/plans/phase-2-plan.md
       plan_section: 'Workstream 2.4: Profiles, pools and the profile check in `gaia run`'
       coded: true
-      reviewed: false
+      reviewed: true
       review_cycles: 1
       notes: 'Decided by the Human on 2026-11-30, to be done before the gate, as one small slice. The brief is written and committed (.metis/briefs/<this slice>.md): follow it; amend only its owned_paths, and only within the packages it names.'
       created: "2026-11-30"
