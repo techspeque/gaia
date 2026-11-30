@@ -356,3 +356,38 @@ The known proxy "unexpected EOF" (b) was not observed.
 | GP5 recovery after outage | PASS for the host; node not observable (F-1) |
 
 Left after the run: the private repository `techspeque/gaia-gate-sandbox-91b780` (branches `main`, `dev`, `gate-g7`). On host B, Gaia's node checkout of it (Gaia's workspace) keeps a repository-local git identity and `gate-g7` 133 commits ahead of origin from G7; on host A the same checkout sits clean. The session records of the run stay in both state directories and the registry. Removed: test credentials and profiles, the fake agents, the throwaway host instance, the planted login, the probes, the run's scripts and copies. The real store ends with the same four credentials and four profiles as at G0, with no rotation during the run. Both hosts end on 0.0.4-rc.2, online. Not flipped: the verdict is the Human's.
+
+### Decisions after run 1 (the Human, 2026-11-30)
+
+- **F-1 to F-8 are fixed now**, as one fix slice ahead of this gate, then
+  a new candidate.
+- **Removed from this gate, checks and wording**, decided by the Human on
+  2026-11-30: the one-second start-up bound (GP1, F-9); the memory bound
+  after 10 MB of output (the memory half of GP2, F-10; the stream half
+  stays and passed); proxy latency (GP3); memory after 100 MB proxied
+  (GP4); the launcher contract being marked v1 as a gate check (the
+  second half of G9); and the proxy "unexpected EOF" as a named risk of
+  this gate. The plan's Phase Gate section is changed to match. The
+  run 1 report above stays as the record of what was measured.
+
+## Run 2 plan (focused)
+
+On the candidate that carries the fix slice, installed on both gate
+hosts, with the service units written again by `gaia service install`
+(F-1 changes the unit). Same rules as run 1. Only what a fix touched:
+
+| # | Check | Fix | Passes when |
+|---|---|---|---|
+| R1 | Versions; the real store unchanged | — | both nodes online on the new candidate; the same four credentials and four profiles by name |
+| R2 | G3 again: node restarted, and upgraded, mid-session | F-1 | a session printing a numbered line each second runs through `systemctl --user restart gaia` and through an install of the previous candidate followed by the new one; no line lost or repeated; the caller gets the session's real exit code |
+| R3 | G7 again: every Gaia process killed | F-1 | as G7; and what happens to the agent itself is recorded |
+| R4 | GP5, the node case | F-1 | after the node returns, an API-key session's requests succeed again within 30 s |
+| R5 | G12, usage | F-2 | `gaia usage` shows the tokens of an opencode session on `openai-api`, and still those of a Claude Code session on `claude-api` |
+| R6 | G21 again | F-3 | a default directory left out for its mode is reported where a person looks: the log, `gaia nodes clients`, and the not-found error |
+| R7 | Git identity | F-4 | on a node with no git identity for a checkout, what the fix promises happens (a clear refusal or message; the README names the prerequisite) |
+| R8 | The lent login's place | F-5 | with units installed from a shell without `XDG_RUNTIME_DIR`, a lent ChatGPT login is not on disk during a session, or the fix's stated alternative holds |
+| R9 | Passphrase from standard input | F-6 | on a throwaway host instance, a passphrase with an inner line break is refused or handled as the fix states |
+| R10 | Log noise | F-7, F-8 | a normal session and a normal Claude Code API-key session log neither warning |
+| R11 | A short smoke of the rest | — | each of the four profiles completes a one-line prompt on each node; G1's integrated run is not repeated unless R2 to R10 show a reason |
+
+The report goes below as "Run 2". Not flipped: the verdict is the Human's.
