@@ -143,6 +143,10 @@ func lookPath(name, pathList, workDir string) (string, error) {
 		}
 		return p, nil
 	}
+	if pathList == "" {
+		return "", notFound("not found in the session's PATH (the session has no PATH)")
+	}
+	var searched []string
 	for _, dir := range filepath.SplitList(pathList) {
 		if dir == "" {
 			dir = "."
@@ -150,12 +154,13 @@ func lookPath(name, pathList, workDir string) (string, error) {
 		if !filepath.IsAbs(dir) {
 			dir = filepath.Join(workDir, dir)
 		}
+		searched = append(searched, dir)
 		p := filepath.Join(dir, name)
 		if executable(p) == nil {
 			return p, nil
 		}
 	}
-	return "", notFound("not found in the session's PATH")
+	return "", notFound("not found in the session's PATH (searched " + strings.Join(searched, ", ") + ")")
 }
 
 func executable(p string) error {

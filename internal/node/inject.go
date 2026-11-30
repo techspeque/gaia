@@ -182,5 +182,5 @@ func resolveClient(argv0 string, env []string, workDir string) (string, error) {
 			return p, nil
 		}
 	}
-	return "", notFound("not found in the session's PATH")
+	return "", notFound("not found in the session's PATH (" + searchedPath(path, workDir) + ")")
 }

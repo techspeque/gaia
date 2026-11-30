@@ -48,6 +48,8 @@ func runNode(args []string, stderr io.Writer, goos string) int {
 	nameFlag := fs.String("name", "", "this node's name in the registry, and the tailnet name it asks for (default: the name recorded in the state directory, else gaia-<machine name>)")
 	controlURL := fs.String("control-url", "", "tailnet control server URL, Tailscale or Headscale (default: Tailscale's)")
 	authKeyFile := fs.String("auth-key-file", "", "file holding the tailnet auth key, not group or other readable; needs --join")
+	var pathValues stringList
+	fs.Var(&pathValues, "session-path", sessionPathUsage)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -79,6 +81,11 @@ func runNode(args []string, stderr io.Writer, goos string) int {
 			fmt.Fprintf(stderr, "gaia node: --name: %s\n", err.(*core.Error).Message)
 			return 2
 		}
+	}
+	sp, err := sessionPath(pathValues, os.UserHomeDir)
+	if err != nil {
+		fmt.Fprintf(stderr, "gaia node: %v\n", err)
+		return 1
 	}
 	state := *stateFlag
 	if state == "" {
@@ -128,7 +135,7 @@ func runNode(args []string, stderr io.Writer, goos string) int {
 	log := logging.New(stderr, redactor)
 	return nodeDaemon(nodeConfig{
 		host: *hostName, name: name, state: state, controlURL: *controlURL, authKey: key,
-		redactor: redactor,
+		redactor: redactor, sessionPath: sp,
 	}, log)
 }
 
@@ -139,6 +146,8 @@ type nodeConfig struct {
 	// redactor is the logger's: a credential written from this machine is
 	// registered with it before the write goes on to the host.
 	redactor core.SecretRegistrar
+	// sessionPath is added to every session's PATH; nil adds nothing.
+	sessionPath *node.SessionPath
 }
 
 // nodeDaemon runs the node: socket first, so a CLI here gets an answer
@@ -195,6 +204,7 @@ func nodeDaemon(cfg nodeConfig, log *slog.Logger) int {
 	}
 	defer fwd.Close()
 	defer mgr.Close()
+	local.SessionPath = cfg.sessionPath
 	go mgr.Run(ctx)
 
 	served := make(chan error, 1)

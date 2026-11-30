@@ -303,7 +303,8 @@ agents:
   commits before `gaia run` returns, and Metis then reads the ledger from
   them. Gaia never writes to `.metis/`.
 - **On each node** the agent CLI must be installed, and `metis` and `git`
-  must be on `PATH`. The agent needs no sign-in there: with `--profile` the
+  must be on `PATH` (see [The session's PATH](#the-sessions-path) for a
+  node run as a service). The agent needs no sign-in there: with `--profile` the
   session gets the lent credential and its own private configuration
   directory, and none of the node's own logins, provider variables or
   client settings. The node user needs push access to the repository.
@@ -460,6 +461,35 @@ gaia service uninstall
   log out and starts again when you next log in. After a reboot it starts
   at your login, not at boot.
 - Windows is not supported yet.
+
+### The session's PATH
+
+A service gets the system's short PATH, not your shell's, and `claude` and
+`opencode` install themselves under your home directory. So a node adds,
+at the end of every session's PATH, `~/.local/bin` (claude) and
+`~/.opencode/bin` (opencode), each only when it exists, is owned by you
+and is not writable by group or others; one that fails is left out. The
+directories already on PATH come first, so a system `claude` wins over
+yours. Nothing reads your shell profile.
+
+To choose the directories, give `--session-path` (repeatable) to
+`gaia node`, `gaia host --node` or `gaia service install`, which writes it
+into the unit:
+
+```sh
+gaia service install node --host gaia-studio --session-path /opt/agents/bin                          # replaces the two
+gaia service install node --host gaia-studio --session-path default --session-path /opt/agents/bin   # adds one to them
+gaia service install node --host gaia-studio --session-path none                                     # adds nothing
+```
+
+A directory you name must be absolute, owned by you and not writable by
+group or others (`chmod go-w DIR`). One that is not refuses the install
+and the daemon's start, saying why; if it goes bad later, session starts
+are refused, saying why, until it is fixed. It is never skipped quietly. The checks run again at every session start, so a client
+installed after the daemon started is found without a restart.
+
+When the agent is still not found, the error lists every directory of the
+session's PATH that was searched.
 
 ## Footprint
 

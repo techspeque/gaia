@@ -33,6 +33,10 @@ type LocalSessions struct {
 	// environment of a session started without a profile, and the base of
 	// one started with a profile (profileEnv).
 	Env func() []string
+	// SessionPath, when set, is appended to the PATH of Env for every
+	// session, checked at each start; a named directory that fails its
+	// check refuses the start before anything is recorded.
+	SessionPath *SessionPath
 	// Registrar, when set, is given a start request's secret before
 	// anything else is done with the request, so no log line shows it.
 	Registrar core.SecretRegistrar
@@ -87,6 +91,11 @@ func (l *LocalSessions) StartSession(ctx context.Context, r core.NodeStartReques
 	if l.Env != nil {
 		env = l.Env()
 	}
+	dirs, err := l.SessionPath.Dirs()
+	if err != nil {
+		return core.NodeSession{}, err
+	}
+	env = withSessionPath(env, dirs)
 	spec := StartSpec{
 		ID: r.ID, Mode: r.Mode, Argv: r.Argv, WorkDir: l.WorkDir, Env: env,
 		Repo: r.Repo, Branch: r.Branch,
