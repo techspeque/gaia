@@ -148,6 +148,9 @@ func TestKeyFileRefused(t *testing.T) {
 			if _, err := kf.KEK(nil); !errors.Is(err, ErrKeyFile) {
 				t.Errorf("KEK: %v, want ErrKeyFile", err)
 			}
+			if err := kf.Check(); !errors.Is(err, ErrKeyFile) {
+				t.Errorf("Check: %v, want ErrKeyFile", err)
+			}
 			if _, _, err := kf.NewKEK(); !errors.Is(err, ErrKeyFile) {
 				t.Errorf("NewKEK: %v, want ErrKeyFile", err)
 			}
@@ -159,6 +162,37 @@ func TestKeyFileRefused(t *testing.T) {
 	_, _, _ = kf.NewKEK()
 	if _, err := os.Stat(kf.Path); !errors.Is(err, os.ErrNotExist) {
 		t.Error("a key file was created inside the state directory")
+	}
+}
+
+// TestKeyFileCheck: Check passes where NewKEK would create what is
+// missing, refuses an existing directory with group access before any key
+// file is in it, and creates nothing.
+func TestKeyFileCheck(t *testing.T) {
+	kf := keyFile(t)
+	if err := kf.Check(); err != nil {
+		t.Fatalf("no directory: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(kf.Path)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("Check created the key file directory")
+	}
+	must(t, os.MkdirAll(filepath.Dir(kf.Path), 0o700))
+	must(t, os.Chmod(filepath.Dir(kf.Path), 0o775))
+	if err := kf.Check(); !errors.Is(err, ErrKeyFile) {
+		t.Fatalf("directory 0775, no file: %v, want ErrKeyFile", err)
+	}
+	must(t, os.Chmod(filepath.Dir(kf.Path), 0o700))
+	if err := kf.Check(); err != nil {
+		t.Fatalf("no file: %v", err)
+	}
+	if _, err := os.Stat(kf.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("Check created the key file")
+	}
+	if _, _, err := kf.NewKEK(); err != nil {
+		t.Fatal(err)
+	}
+	if err := kf.Check(); err != nil {
+		t.Fatalf("good key file: %v", err)
 	}
 }
 

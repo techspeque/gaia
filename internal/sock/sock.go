@@ -17,6 +17,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"time"
@@ -41,6 +42,72 @@ func Dir() string {
 		return filepath.Join(x, "gaia")
 	}
 	return filepath.Join(os.TempDir(), "gaia-"+strconv.Itoa(os.Getuid()))
+}
+
+// Dirs returns every runtime directory a daemon of this user may listen
+// in, Dir() first, without duplicates. The daemon's directory depends on
+// the environment it was started with (a service installed from a shell
+// with no XDG_RUNTIME_DIR listens under the temporary directory), which
+// need not be the caller's; a client tries them all.
+func Dirs() []string {
+	return dirs(os.Getenv("XDG_RUNTIME_DIR"), runtime.GOOS, os.Getuid(), os.TempDir())
+}
+
+// dirs is Dirs for the given environment.
+func dirs(xdg, goos string, uid int, tmp string) []string {
+	id := strconv.Itoa(uid)
+	tmpDir := filepath.Join(tmp, "gaia-"+id)
+	var cands []string
+	if xdg != "" {
+		cands = append(cands, filepath.Join(xdg, "gaia")) // Dir()
+	}
+	cands = append(cands, tmpDir) // Dir() when XDG_RUNTIME_DIR is unset
+	if goos == "linux" {
+		// The user manager's XDG_RUNTIME_DIR, for a daemon started with it
+		// from a caller without it.
+		cands = append(cands, filepath.Join("/run/user", id, "gaia"))
+	}
+	cands = append(cands, filepath.Join("/tmp", "gaia-"+id))
+	out := make([]string, 0, len(cands))
+	seen := map[string]bool{}
+	for _, d := range cands {
+		d = filepath.Clean(d)
+		if !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// DialAny dials each of dirs in turn with Dial, so every candidate gets
+// the same directory and peer checks, and returns the first connection.
+// When none answers it returns the first error that is not ErrNoDaemon (an
+// unsafe directory, a peer of another user), else the first directory's.
+func DialAny(ctx context.Context, dirs []string) (net.Conn, error) {
+	if len(dirs) == 0 {
+		return nil, fmt.Errorf("%w: no runtime directory to look in", ErrNoDaemon)
+	}
+	var first, unsafe error
+	for _, dir := range dirs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		c, err := Dial(ctx, dir)
+		if err == nil {
+			return c, nil
+		}
+		if first == nil {
+			first = err
+		}
+		if unsafe == nil && !errors.Is(err, ErrNoDaemon) {
+			unsafe = err
+		}
+	}
+	if unsafe != nil {
+		return nil, unsafe
+	}
+	return nil, first
 }
 
 // Path returns the socket path inside the runtime directory dir.

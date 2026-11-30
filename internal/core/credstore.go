@@ -5,6 +5,11 @@ import "time"
 // CredentialEventsPath lists the credential events (GET).
 const CredentialEventsPath = CredentialsPath + "/events"
 
+// CredentialsWritablePath answers, changing nothing, whether a credential
+// write could proceed (GET): 204, or the error the write would give, so a
+// client can find out before it asks for a secret.
+const CredentialsWritablePath = CredentialsPath + "/writable"
+
 // The credential store's own resources, on the host's local socket only: a
 // passphrase is typed on the host machine.
 const (

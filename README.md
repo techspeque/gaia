@@ -104,6 +104,8 @@ control server differs.
 GAIA_AUTHKEY=tskey-auth-… gaia host --tailnet --allow you@example.com
 
 # Headscale, or any other control server
+mkdir -p -m 700 ~/.config/gaia                    # 0700: the key file lives here too
+(umask 077; printf '%s' "$KEY" > ~/.config/gaia/authkey)   # 0600
 gaia host --tailnet --control-url https://headscale.example.com \
   --auth-key-file ~/.config/gaia/authkey --allow tag:gaia
 ```
@@ -114,6 +116,10 @@ gaia host --tailnet --control-url https://headscale.example.com \
   `headscale preauthkeys create`. Gaia reads it from `$GAIA_AUTHKEY` or
   `$TS_AUTHKEY`, or from `--auth-key-file PATH` (the file must not be group
   or other readable). It is never a command-line argument and never logged.
+  Make `~/.config/gaia` yourself at mode 0700, as above: the credential
+  store's key file goes in the same directory, and Gaia refuses that
+  directory if group or others have any access (a plain `mkdir` under a
+  umask of 002 gives 0775; fix one with `chmod 700 ~/.config/gaia`).
   After the first join the node key lives in the state directory
   (`<state>/tsnet`), and later starts need no auth key.
 - **Allowlist.** Every tailnet request is checked against the identity the
@@ -274,6 +280,12 @@ agents:
              opencode, run, --model, "{model}", "{prompt}"]
 ```
 
+- **`--model` for opencode** names an `openai/` model (here through
+  `model: openai/…`, which Metis puts in `{model}`). Without one,
+  `opencode run` may pick a free default model from another provider and
+  answer with it, so the profile's lent credential is never used and
+  nothing says so. Always pass `-m openai/<model>` (or `--model`) under an
+  OpenAI profile, subscription or API key.
 - **`NODE`** is a name from the `NAME` column of `gaia nodes`. Each agent
   can name a different node, so the coder and the reviewer of one slice can
   run on different machines.
@@ -351,8 +363,10 @@ directory, when the first credential is added, and opens the store from it
 by itself at every start, so a host restarted after a reboot needs no one.
 It must lie outside the state directory: a backup of the state directory
 alone opens no credential, so back the key file up separately. A key file
-that is group- or world-readable, owned by another user or inside the
-state directory is refused. Anyone who can read your user's files can read
+or key file directory that grants group or others any access, is owned by
+another user or lies inside the state directory is refused; if you make
+the directory yourself, make it 0700 (`mkdir -m 700`). `gaia creds add`
+and `rotate` check this before they ask for the secret. Anyone who can read your user's files can read
 the key file, and so the store.
 
 ### The passphrase option
@@ -429,7 +443,10 @@ gaia service uninstall
   install; install refuses a state directory with no tailnet state.
 - The unit runs this binary with an absolute `--state` (default as for the
   daemon), and carries only `XDG_RUNTIME_DIR` and `TMPDIR` from your shell,
-  so `gaia` commands in it find the daemon's socket.
+  which decide where the daemon's socket is. `gaia` commands in any shell
+  of yours find it, with or without those variables: they look in each
+  place a daemon of your user may listen (`$XDG_RUNTIME_DIR/gaia`, on Linux
+  `/run/user/<uid>/gaia`, then `$TMPDIR/gaia-<uid>` and `/tmp/gaia-<uid>`).
 - Installing twice changes nothing and says so; installing with other flags
   rewrites the unit and restarts the service. Gaia marks every unit it
   writes and refuses to overwrite or remove one it did not write.

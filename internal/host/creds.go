@@ -37,6 +37,9 @@ func (s *Server) credentialRoutes(mux *patternMux, socket bool) {
 	mux.HandleFunc(http.MethodGet+" "+core.CredentialEventsPath, s.methods(map[string]handler{
 		http.MethodGet: s.listCredentialEventsHTTP,
 	}))
+	mux.HandleFunc(http.MethodGet+" "+core.CredentialsWritablePath, s.methods(map[string]handler{
+		http.MethodGet: s.credentialsWritableHTTP,
+	}))
 	mux.HandleFunc(core.CredentialsPath+"/{name}", s.methods(map[string]handler{
 		http.MethodDelete: s.removeCredentialHTTP,
 	}))
@@ -142,6 +145,16 @@ func (s *Server) removeCredentialHTTP(r *http.Request) (any, error) {
 	return core.RemoveCredentialResponse{Credential: c}, nil
 }
 
+func (s *Server) credentialsWritableHTTP(r *http.Request) (any, error) {
+	if _, err := s.machine(r); err != nil {
+		return nil, err
+	}
+	if err := s.CredentialsWritable(r.Context()); err != nil {
+		return nil, err
+	}
+	return struct{}{}, nil
+}
+
 func (s *Server) storeStatusHTTP(r *http.Request) (any, error) {
 	return s.StoreStatus(r.Context())
 }
@@ -219,6 +232,37 @@ func (s *Server) StoreStatus(ctx context.Context) (core.StoreStatus, error) {
 		return core.StoreStatus{}, err
 	}
 	return core.StoreStatus{Locked: b.Locked(), Source: src}, nil
+}
+
+// CredentialsWritable reports, changing nothing, the error openForWrite
+// would give: nil for an unlocked store, the locked error for a locked
+// passphrase store, else the key file's own check (creds.KeyFile.Check
+// for an empty store, which the first write seals under a new key file;
+// the key file read for a store sealed with it). No key file or directory
+// is created and the store is not unlocked.
+func (s *Server) CredentialsWritable(ctx context.Context) error {
+	s.credMu.Lock()
+	defer s.credMu.Unlock()
+	b, err := s.vault()
+	if err != nil {
+		return err
+	}
+	if !b.Locked() {
+		return nil
+	}
+	src, err := b.Sealed(ctx)
+	if err != nil {
+		return err
+	}
+	switch src {
+	case creds.SourcePassphrase:
+		return creds.LockedError()
+	case creds.SourceKeyFile:
+		key, err := s.opts.KeyFile.KEK(nil)
+		clear(key)
+		return err
+	}
+	return s.opts.KeyFile.Check()
 }
 
 // openForWrite returns the store unlocked for a write, or the error why it

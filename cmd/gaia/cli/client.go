@@ -31,7 +31,8 @@ const maxBody = 16 << 20
 // Client talks to the local daemon. The zero value uses the default runtime
 // directory and this binary's API version.
 type Client struct {
-	// Dir is the runtime directory holding the socket. Default: sock.Dir().
+	// Dir is the runtime directory holding the socket. Default: each of
+	// sock.Dirs() in turn; messages name sock.Dir().
 	Dir string
 	// APIVersion is the API version this CLI speaks. Default: core.APIVersion.
 	APIVersion int
@@ -46,6 +47,20 @@ func (c *Client) dir() string {
 		return sock.Dir()
 	}
 	return c.Dir
+}
+
+// defaultDirs is sock.Dirs; replaced in tests.
+var defaultDirs = sock.Dirs
+
+// dirs returns the runtime directories to look for the daemon in: Dir
+// alone when set, else every directory a daemon of this user may listen in
+// (sock.Dirs), so a daemon started with another environment than this
+// shell's is still found.
+func (c *Client) dirs() []string {
+	if c.Dir == "" {
+		return defaultDirs()
+	}
+	return []string{c.Dir}
 }
 
 func (c *Client) apiVersion() int {
@@ -66,12 +81,12 @@ func (c *Client) httpClient() *http.Client {
 // httpClientTimeout is httpClient with timeout bounding each request; 0
 // is no bound, for streams.
 func (c *Client) httpClientTimeout(timeout time.Duration) *http.Client {
-	dir := c.dir()
+	dirs := c.dirs()
 	return &http.Client{
 		Timeout: timeout,
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return sock.Dial(ctx, dir)
+				return sock.DialAny(ctx, dirs)
 			},
 			DisableKeepAlives: true,
 		},

@@ -26,6 +26,9 @@ type credsDaemon struct {
 	bodies map[string]string
 	status core.StoreStatus
 	fail   *core.Error // answered to every credential and store write
+
+	notWritable *core.Error // answered to the writable check
+	noWritable  bool        // no writable route, as an older daemon
 }
 
 func (d *credsDaemon) handler() http.Handler {
@@ -60,6 +63,17 @@ func (d *credsDaemon) handler() http.Handler {
 		record(r)
 		writeJSON(w, http.StatusOK, core.ListCredentialEventsResponse{Events: []core.CredentialEvent{
 			{CredentialID: cred.ID, Credential: "k", Action: "add", Machine: "gaia-node", At: time.Unix(0, 0).UTC()}}})
+	})
+	mux.HandleFunc("GET "+core.CredentialsWritablePath, func(w http.ResponseWriter, r *http.Request) {
+		record(r)
+		switch {
+		case d.noWritable:
+			http.NotFound(w, r)
+		case d.notWritable != nil:
+			writeJSON(w, http.StatusBadRequest, core.ErrorResponse{Error: d.notWritable})
+		default:
+			writeJSON(w, http.StatusOK, struct{}{})
+		}
 	})
 	mux.HandleFunc("POST "+core.CredentialsPath, func(w http.ResponseWriter, r *http.Request) {
 		write(w, r, core.AddCredentialResponse{Credential: cred})
@@ -175,6 +189,36 @@ func TestCredsPrompt(t *testing.T) {
 	d2, c2 := newCredsDaemon(t)
 	if code, _, _ := runCreds(c2, runOpts{term: &pwTerm{lines: []string{""}}}, Creds, "rotate", "k"); code != 1 || len(d2.writes()) != 0 {
 		t.Errorf("empty entry: exit %d, writes %v", code, d2.writes())
+	}
+}
+
+// TestCredsCheckedBeforePrompt: a host that could not store the secret
+// (a key file directory with group access) is reported before the prompt:
+// add and rotate exit 1 with its message, read no secret and write
+// nothing. A daemon without the check goes on to the prompt as before.
+func TestCredsCheckedBeforePrompt(t *testing.T) {
+	const msg = "the key file directory /k/gaia has mode 0775: group and others must have no access (chmod go-rwx)"
+	for _, args := range [][]string{
+		{"add", "k", "--kind", "api_key", "--provider", "anthropic"},
+		{"rotate", "k"},
+	} {
+		d, c := newCredsDaemon(t)
+		d.notWritable = core.NewError(core.CodeInvalidArgument, msg)
+		term := &pwTerm{lines: []string{plantedCLI}}
+		code, _, errOut := runCreds(c, runOpts{term: term}, Creds, args...)
+		if code != 1 || !strings.Contains(errOut, msg) {
+			t.Errorf("%s: exit %d, stderr %q", args[0], code, errOut)
+		}
+		if term.reads != 0 || strings.Contains(errOut, "ecret for") || len(d.writes()) != 0 {
+			t.Errorf("%s: prompted (%d reads, %q) or wrote %v", args[0], term.reads, errOut, d.writes())
+		}
+
+		d2, c2 := newCredsDaemon(t)
+		d2.noWritable = true
+		term2 := &pwTerm{lines: []string{plantedCLI}}
+		if code, _, errOut := runCreds(c2, runOpts{term: term2}, Creds, args...); code != 0 || term2.reads != 1 || len(d2.writes()) != 1 {
+			t.Errorf("%s, no check route: exit %d, reads %d, writes %v: %s", args[0], code, term2.reads, d2.writes(), errOut)
+		}
 	}
 }
 
