@@ -256,13 +256,16 @@ func loginRoot(goos, runtimeDir, node string) string {
 var runUserRoot = "/run/user"
 
 // runtimeDir is the user runtime directory for login directories: xdg
-// ($XDG_RUNTIME_DIR) when it names one; else, on Linux, <runUser>/<uid>
-// when it is a directory owned by uid and closed to group and others, as
-// systemd-logind makes it, even with the variable unset (a service
-// installed from a shell without it); else "".
+// ($XDG_RUNTIME_DIR) when it is an absolute path to a directory; else, on
+// Linux, <runUser>/<uid> when it is a directory owned by uid and closed to
+// group and others, as systemd-logind makes it, even with the variable
+// unset (a service installed from a shell without it) or naming a missing
+// directory, a file or a relative path; else "".
 func runtimeDir(goos, xdg, runUser string, uid int) string {
-	if xdg != "" {
-		return xdg
+	if xdg != "" && filepath.IsAbs(xdg) {
+		if fi, err := os.Stat(xdg); err == nil && fi.IsDir() {
+			return xdg
+		}
 	}
 	if goos != "linux" || runUser == "" {
 		return ""

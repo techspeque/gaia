@@ -50,8 +50,23 @@ func TestRuntimeDirFallback(t *testing.T) {
 	if got := runtimeDir("linux", "", root, uid); got != mine {
 		t.Errorf("unset, private %s: %q", mine, got)
 	}
-	if got := runtimeDir("linux", "/x/run", root, uid); got != "/x/run" {
-		t.Errorf("set: %q, want the variable's", got)
+	xdg := t.TempDir()
+	if got := runtimeDir("linux", xdg, root, uid); got != xdg {
+		t.Errorf("set to a directory: %q, want the variable's", got)
+	}
+	// Set but unusable: a missing directory, a file, a relative path. The
+	// private /run/user/<uid> is used instead.
+	xdgFile := filepath.Join(xdg, "file")
+	if err := os.WriteFile(xdgFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{filepath.Join(xdg, "missing"), xdgFile, "relative/run"} {
+		if got := runtimeDir("linux", bad, root, uid); got != mine {
+			t.Errorf("set to unusable %q: %q, want %s", bad, got, mine)
+		}
+		if got := runtimeDir("darwin", bad, root, uid); got != "" {
+			t.Errorf("darwin, set to unusable %q: %q", bad, got)
+		}
 	}
 	if got := runtimeDir("darwin", "", root, uid); got != "" {
 		t.Errorf("darwin: %q", got)
@@ -92,6 +107,13 @@ func TestRuntimeDirFallback(t *testing.T) {
 	id := newID(t)
 	if got := m.LoginDir(id); !strings.HasPrefix(got, mine+string(filepath.Separator)) {
 		t.Errorf("LoginDir %q, want under %s", got, mine)
+	}
+
+	// With the variable naming a missing directory, the same: not on disk.
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(t.TempDir(), "missing"))
+	m = openManager(t, baseConfig(newRoot(t), nil))
+	if got := m.LoginDir(id); !strings.HasPrefix(got, mine+string(filepath.Separator)) {
+		t.Errorf("XDG_RUNTIME_DIR missing: LoginDir %q, want under %s", got, mine)
 	}
 }
 
