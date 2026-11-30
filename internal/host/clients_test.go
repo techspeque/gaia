@@ -91,6 +91,11 @@ func TestListClients(t *testing.T) {
 
 	homeB := t.TempDir()
 	defB := binDir(t, filepath.Join(homeB, ".local", "bin"), "claude")
+	// A default open to the group: left out, and reported.
+	skipB := binDir(t, filepath.Join(homeB, ".opencode", "bin"), "opencode")
+	if err := os.Chmod(skipB, 0o775); err != nil {
+		t.Fatal(err)
+	}
 	spB, err := node.NewSessionPath(nil, homeB, uid)
 	if err != nil {
 		t.Fatal(err)
@@ -151,13 +156,20 @@ func TestListClients(t *testing.T) {
 			}
 		}
 	}
+	if len(rb.Skipped) != 1 || rb.Skipped[0].Dir != skipB || !strings.Contains(rb.Skipped[0].Reason, "writable by group or others") {
+		t.Errorf("node-b skipped: %+v, want %s", rb.Skipped, skipB)
+	}
+	if ra := rows["node-a"]; ra.Skipped == nil || len(ra.Skipped) != 0 {
+		t.Errorf("node-a skipped: %+v, want none", ra.Skipped)
+	}
 	for name, want := range map[string]string{
 		"node-off":  "is offline",
 		"node-old":  "too old to report its clients",
 		"node-fake": "cannot report its clients",
 	} {
 		r := rows[name]
-		if r.State != core.ClientsUnavailable || !strings.Contains(r.Reason, want) || r.Clients == nil || len(r.Clients) != 0 {
+		if r.State != core.ClientsUnavailable || !strings.Contains(r.Reason, want) || r.Clients == nil || len(r.Clients) != 0 ||
+			r.Skipped == nil || len(r.Skipped) != 0 {
 			t.Errorf("%s: %+v, want unavailable saying %q", name, r, want)
 		}
 	}

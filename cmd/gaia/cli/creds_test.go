@@ -408,6 +408,25 @@ func TestUnlock(t *testing.T) {
 		!strings.Contains(d.body("POST "+core.StorePassphrasePath), `"passphrase":"piped-pw"`) {
 		t.Errorf("piped set: %d %s", code, errOut)
 	}
+	// One line only: two lines, or a line and a blank one, are refused
+	// and nothing is sent; a CRLF line end is dropped.
+	for _, in := range []string{"one\ntwo\n", "one\ntwo", "pw\n\n", "a\rb"} {
+		d, c := newCredsDaemon(t)
+		if code, _, errOut := runCreds(c, runOpts{stdin: in}, Unlock, "--set-passphrase"); code != 1 ||
+			!strings.Contains(errOut, "more than one line") || len(d.writes()) != 0 {
+			t.Errorf("set from %q: %d %s %v", in, code, errOut, d.writes())
+		}
+	}
+	d, c = newCredsDaemon(t)
+	if code, _, errOut := runCreds(c, runOpts{stdin: "crlf-pw\r\n"}, Unlock, "--set-passphrase"); code != 0 ||
+		!strings.Contains(d.body("POST "+core.StorePassphrasePath), `"passphrase":"crlf-pw"`) {
+		t.Errorf("CRLF set: %d %s", code, errOut)
+	}
+	d, c = newCredsDaemon(t)
+	d.status = core.StoreStatus{Locked: true, Source: core.StoreSourcePassphrase}
+	if code, _, errOut := runCreds(c, runOpts{stdin: "one\ntwo\n"}, Unlock); code != 1 || !strings.Contains(errOut, "more than one line") || len(d.writes()) != 0 {
+		t.Errorf("unlock from two lines: %d %s %v", code, errOut, d.writes())
+	}
 
 	for _, st := range []core.StoreStatus{{}, {Source: core.StoreSourceKeyFile}, {Source: core.StoreSourcePassphrase}} {
 		d, c := newCredsDaemon(t)

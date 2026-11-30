@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // --session-path is carried into the unit, checked as the daemon checks it.
@@ -60,6 +61,24 @@ func TestServiceSessionPath(t *testing.T) {
 			t.Errorf("%q: code %d, stderr %q; want %d and %q", c.args, code, errOut.String(), c.code, c.msg)
 		}
 	}
+}
+
+// A default directory left out of the session's PATH is one log line at
+// the daemon's start, naming it and why.
+func TestDaemonLogsSkippedDefault(t *testing.T) {
+	skipIfNoDaemon(t)
+	home := t.TempDir()
+	local := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(local, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(local, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	d := startDaemonEnv(t, shortTempDir(t), []string{"HOME=" + home}, "--node", "--state", shortState(t))
+	d.waitReady(t)
+	d.waitLog(t, 10*time.Second, "the skipped default logged",
+		loggedLine("left out of the session's PATH", local+" has mode 0775"))
 }
 
 // A refused --session-path stops the daemon before it starts.

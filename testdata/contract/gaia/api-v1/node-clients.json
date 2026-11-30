@@ -25,13 +25,20 @@
             "/home/user/.local/bin"
           ]
         }
+      ],
+      "skipped": [
+        {
+          "dir": "/home/user/.opencode/bin",
+          "reason": "/home/user/.opencode/bin has mode 0775, writable by group or others (chmod go-w)"
+        }
       ]
     },
     {
       "node": "node-b",
       "state": "unavailable",
       "reason": "node \"node-b\" is offline (last seen 2026-11-27T14:00:00Z)",
-      "clients": []
+      "clients": [],
+      "skipped": []
     }
   ]
 }

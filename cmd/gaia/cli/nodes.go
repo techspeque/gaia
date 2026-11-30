@@ -228,6 +228,9 @@ func writeClientsJSON(w io.Writer, l core.ListNodeClientsResponse) error {
 				l.Nodes[i].Clients[j].Searched = []string{}
 			}
 		}
+		if l.Nodes[i].Skipped == nil {
+			l.Nodes[i].Skipped = []core.SkippedDir{}
+		}
 	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
@@ -235,8 +238,9 @@ func writeClientsJSON(w io.Writer, l core.ListNodeClientsResponse) error {
 }
 
 // writeClientsText writes a table: NODE, CLIENT, PATH, FOUND BY. A client
-// not found shows the directories searched; a node that did not answer is
-// one row saying why.
+// not found shows the directories searched; a default directory left out
+// of the PATH is a row saying why; a node that did not answer is one row
+// saying why.
 func writeClientsText(w io.Writer, l core.ListNodeClientsResponse) error {
 	if len(l.Nodes) == 0 {
 		_, err := fmt.Fprintln(w, "no nodes registered")
@@ -259,6 +263,9 @@ func writeClientsText(w io.Writer, l core.ListNodeClientsResponse) error {
 				continue
 			}
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", n.Node, c.Client, c.Path, c.FoundBy)
+		}
+		for _, d := range n.Skipped {
+			fmt.Fprintf(tw, "%s\t-\tleft out of the PATH: %s\tdefault\n", n.Node, d.Reason)
 		}
 	}
 	return tw.Flush()

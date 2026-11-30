@@ -16,14 +16,14 @@ import (
 )
 
 // clientsOf returns the entry of client in cs.
-func clientsOf(t *testing.T, cs []core.NodeClient, client string) core.NodeClient {
+func clientsOf(t *testing.T, res core.NodeClientsResponse, client string) core.NodeClient {
 	t.Helper()
-	for _, c := range cs {
+	for _, c := range res.Clients {
 		if c.Client == client {
 			return c
 		}
 	}
-	t.Fatalf("no entry for %s in %+v", client, cs)
+	t.Fatalf("no entry for %s in %+v", client, res.Clients)
 	return core.NodeClient{}
 }
 
@@ -50,11 +50,12 @@ func TestLocalClients(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cs) != len(core.Surfaces) {
-		t.Fatalf("%d entries, want one per surface", len(cs))
+	// A missing default (~/.opencode/bin here) is not reported skipped.
+	if len(cs.Clients) != len(core.Surfaces) || cs.Skipped == nil || len(cs.Skipped) != 0 {
+		t.Fatalf("%+v: want one entry per surface and nothing skipped", cs)
 	}
 	for i, s := range core.Surfaces {
-		c := cs[i]
+		c := cs.Clients[i]
 		if c.Client != s.Client || c.Found || c.Path != "" || c.FoundBy != "" ||
 			!slices.Equal(c.Searched, []string{named, system, def}) {
 			t.Errorf("%s nowhere: %+v", s.Client, c)
@@ -125,6 +126,18 @@ func TestClientsOverNodeAPI(t *testing.T) {
 	}
 	if oc := clientsOf(t, cs, "opencode"); !oc.Found || oc.Path != p || oc.FoundBy != core.FoundDefault {
 		t.Errorf("opencode: %+v", oc)
+	}
+	if cs.Skipped == nil || len(cs.Skipped) != 0 {
+		t.Errorf("skipped with every default usable or missing: %+v", cs.Skipped)
+	}
+
+	// A default open to the group is reported, with why, over the API.
+	local := mkdirMode(t, filepath.Join(home, ".local", "bin"), 0o775)
+	if cs, err = c.Clients(ctxT(t)); err != nil {
+		t.Fatal(err)
+	}
+	if len(cs.Skipped) != 1 || cs.Skipped[0].Dir != local || !strings.Contains(cs.Skipped[0].Reason, "writable by group or others") {
+		t.Errorf("skipped: %+v, want %s writable by group", cs.Skipped, local)
 	}
 
 	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

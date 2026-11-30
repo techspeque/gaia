@@ -14,7 +14,7 @@ import (
 // (core.NodeClientsPath). *node.LocalSessions and *node.SessionClient
 // implement it; a NodeSessions that does not is reported unavailable.
 type NodeClientReporter interface {
-	Clients(ctx context.Context) ([]core.NodeClient, error)
+	Clients(ctx context.Context) (core.NodeClientsResponse, error)
 }
 
 // clientRoutes adds `gaia nodes clients` to mux.
@@ -38,7 +38,7 @@ func (s *Server) ListClients(ctx context.Context) (core.ListNodeClientsResponse,
 	out := core.ListNodeClientsResponse{Nodes: make([]core.NodeClients, len(nodes))}
 	var wg sync.WaitGroup
 	for i, sn := range nodes {
-		out.Nodes[i] = core.NodeClients{Node: sn.Name, Clients: []core.NodeClient{}}
+		out.Nodes[i] = core.NodeClients{Node: sn.Name, Clients: []core.NodeClient{}, Skipped: []core.SkippedDir{}}
 		wg.Add(1)
 		go func(row *core.NodeClients) {
 			defer wg.Done()
@@ -55,14 +55,17 @@ func (s *Server) ListClients(ctx context.Context) (core.ListNodeClientsResponse,
 				unavailable(fmt.Sprintf("node %q cannot report its clients", n.Name))
 				return
 			}
-			cs, err := rep.Clients(ctx)
+			res, err := rep.Clients(ctx)
 			switch {
 			case errors.Is(err, core.NewError(core.CodeNotFound, "")):
 				unavailable(fmt.Sprintf("node %q runs gaia %s, too old to report its clients; upgrade it", n.Name, orUnknown(n.GaiaVersion)))
 			case err != nil:
 				unavailable(fmt.Sprintf("node %q did not answer: %s", n.Name, reason(err)))
 			default:
-				row.State, row.Clients = core.ClientsAvailable, cs
+				row.State, row.Clients = core.ClientsAvailable, res.Clients
+				if res.Skipped != nil {
+					row.Skipped = res.Skipped
+				}
 			}
 		}(&out.Nodes[i])
 	}

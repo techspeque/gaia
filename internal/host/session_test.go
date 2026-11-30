@@ -252,6 +252,32 @@ func TestStartSessionReportFirst(t *testing.T) {
 	}
 }
 
+// The start recording the node's answer and the node's own report of the
+// same move race: the one that read the row before the other wrote finds
+// it already in the state it reports. That is the same report, accepted,
+// not a refused "running -> running" the node would log and drop.
+func TestApplyStateRaceSameState(t *testing.T) {
+	s, _, f, _ := sessionServer(t)
+	ctx := context.Background()
+	f.start = func(r core.NodeStartRequest) (core.NodeSession, error) {
+		stale, err := s.st.GetSession(ctx, r.ID)
+		if err != nil || stale.State != core.SessionStarting {
+			t.Fatalf("row before the race: %+v %v", stale, err)
+		}
+		if err := s.st.UpdateSessionState(ctx, r.ID, core.SessionRunning); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.applyState(ctx, stale, core.NodeSession{ID: r.ID, State: core.SessionRunning}); err != nil {
+			t.Errorf("a report of the state the row reached meanwhile: %v", err)
+		}
+		return running(r)
+	}
+	sess, err := s.StartSession(ctx, startReq("node-a", "a"))
+	if err != nil || sess.State != core.SessionRunning {
+		t.Errorf("%+v %v", sess, err)
+	}
+}
+
 func TestReportSession(t *testing.T) {
 	s, h, _, _ := sessionServer(t)
 	ctx := context.Background()

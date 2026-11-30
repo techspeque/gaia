@@ -3,6 +3,7 @@ package proxy
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -403,6 +404,43 @@ func TestRefusedReachNoUpstream(t *testing.T) {
 	}
 	if n := len(up.got()); n != 0 {
 		t.Errorf("the upstream got %d refused requests", n)
+	}
+}
+
+// TestRefusalLogLevel: a request with no credential header at all, as
+// Claude Code's HEAD /api/hello, is refused at INFO; one carrying a wrong,
+// foreign or malformed token is refused at WARN.
+func TestRefusalLogLevel(t *testing.T) {
+	up := newUpstream(t, nil)
+	for _, c := range []struct {
+		name   string
+		header map[string]string
+		level  string
+	}{
+		{"no credential header", nil, "INFO"},
+		{"unknown token", map[string]string{"x-api-key": plantedToken + "x"}, "WARN"},
+		{"basic auth", map[string]string{"Authorization": "Basic " + plantedToken}, "WARN"},
+		{"empty bearer", map[string]string{"Authorization": "Bearer "}, "WARN"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, log := serve(t, up, fakeAuth{provider: "anthropic"}, provider("anthropic"))
+			req := httptest.NewRequest(http.MethodHead, core.ProxyPrefix+"/anthropic/api/hello", nil)
+			for k, v := range c.header {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnauthorized {
+				t.Errorf("status %d, want 401", rec.Code)
+			}
+			var line struct {
+				Level string `json:"level"`
+				Msg   string `json:"msg"`
+			}
+			if err := json.Unmarshal(log.Bytes(), &line); err != nil || line.Msg != "proxy request refused" || line.Level != c.level {
+				t.Errorf("log %q (%v), want one refusal at %s", log.String(), err, c.level)
+			}
+		})
 	}
 }
 

@@ -32,6 +32,9 @@ const (
 	ReasonCheckoutFailed    Reason = "checkout_failed"
 	ReasonFastForwardFailed Reason = "fast_forward_failed"
 	ReasonGitFailed         Reason = "git_failed"
+	// ReasonNoIdentity: git on the node has no user.name and user.email
+	// to commit with.
+	ReasonNoIdentity Reason = "no_identity"
 )
 
 // maxDetail caps the git output kept in a SyncError.

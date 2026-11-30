@@ -40,6 +40,11 @@ func renderSystemd(s Spec) []byte {
 	for _, n := range s.Unset {
 		b.WriteString("UnsetEnvironment=" + n + "\n")
 	}
+	// A stop or restart signals the daemon only. The default,
+	// control-group, signals every process in the unit's cgroup: each
+	// session's supervisor and agent with it. They must outlive the daemon
+	// (ADR-0008), and the next daemon reattaches to them.
+	b.WriteString("KillMode=process\n")
 	b.WriteString("Restart=on-failure\n")
 	b.WriteString("RestartSec=5\n\n")
 	b.WriteString("[Install]\n")
@@ -90,6 +95,11 @@ func renderLaunchd(s Spec, log string) []byte {
 	b.WriteString("\t<true/>\n")
 	key("KeepAlive")
 	b.WriteString("\t<dict>\n\t\t<key>SuccessfulExit</key>\n\t\t<false/>\n\t</dict>\n")
+	// When the job stops, launchd leaves the processes of its process
+	// group alone: a session's supervisor and agent outlive the daemon
+	// (ADR-0008) whichever group they run in.
+	key("AbandonProcessGroup")
+	b.WriteString("\t<true/>\n")
 	key("ProcessType")
 	str("\t", "Background")
 	key("StandardOutPath")

@@ -103,6 +103,8 @@ func TestServiceE2E(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 	}
 
+	sessionThroughRestart(t, gaia, env)
+
 	p, err := hostPlatformEnv(env)
 	if err != nil {
 		t.Fatal(err)
@@ -139,6 +141,79 @@ func TestServiceE2E(t *testing.T) {
 	entries, err := os.ReadDir(state)
 	if err != nil || len(entries) == 0 {
 		t.Errorf("state directory after uninstall: %v, %d entries", err, len(entries))
+	}
+}
+
+// sessionThroughRestart starts a session of the fake agent through the
+// installed service, restarts the service while the agent streams, and
+// checks the session outlived it (ADR-0008): every line once, in order,
+// and the agent's own exit code, not a signal's.
+func sessionThroughRestart(t *testing.T, gaia func(...string) (int, string), env []string) {
+	t.Helper()
+	agent := fakeAgent(t)
+	code, out := gaia("nodes", "-o", "json")
+	var nodes core.ListNodesResponse
+	if code != 0 || json.Unmarshal([]byte(out), &nodes) != nil || len(nodes.Nodes) != 1 {
+		t.Fatalf("gaia nodes -o json: exit %d\n%s", code, out)
+	}
+	code, out = gaia("run", "--node", nodes.Nodes[0].Name, "--detach", "--", agent, "stream:10:400ms", "exit:7")
+	id := strings.TrimSpace(out)
+	if code != 0 {
+		t.Fatalf("gaia run: exit %d\n%s", code, out)
+	}
+	session := func() (core.Session, bool) {
+		_, b := gaia("ls", "-o", "json")
+		var l core.ListSessionsResponse
+		if json.Unmarshal([]byte(b), &l) != nil {
+			return core.Session{}, false
+		}
+		return findSession(l.Sessions, id)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if s, ok := session(); ok && s.State == core.SessionRunning {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("session %s did not start", id)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	time.Sleep(800 * time.Millisecond)
+
+	var restart *exec.Cmd
+	switch runtime.GOOS {
+	case "linux":
+		restart = exec.Command("systemctl", "--user", "restart", service.SystemdUnit)
+	case "darwin":
+		restart = exec.Command("launchctl", "kickstart", "-k", "gui/"+strconv.Itoa(os.Getuid())+"/"+service.LaunchdLabel)
+	}
+	restart.Env = env
+	if b, err := restart.CombinedOutput(); err != nil {
+		t.Fatalf("%q: %v\n%s", restart.Args, err, b)
+	}
+
+	deadline = time.Now().Add(30 * time.Second)
+	var last core.Session
+	for {
+		s, ok := session()
+		if ok {
+			last = s
+			if s.State.Terminal() {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("session %s did not end after the restart; last %+v", id, last)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if last.State != core.SessionExited || last.ExitCode == nil || *last.ExitCode != 7 {
+		t.Errorf("session after the service restart: %+v, want exited with the agent's code 7", last)
+	}
+	code, out = gaia("logs", id)
+	if want := strings.Join(streamLines(10), "\n") + "\n"; code != 0 || out != want {
+		t.Errorf("gaia logs after the service restart: exit %d\n%q\nwant %q", code, out, want)
 	}
 }
 

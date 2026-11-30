@@ -201,6 +201,13 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	tok, err := tokenOf(r.Header)
 	if err != nil {
+		if len(r.Header.Values("X-Api-Key")) == 0 && len(r.Header.Values("Authorization")) == 0 {
+			// No credential at all: a client's own probe, such as Claude
+			// Code's HEAD /api/hello, refused as any other but not a
+			// warning. A wrong or foreign token still is.
+			p.refuseAt(w, r, name, err, slog.LevelInfo)
+			return
+		}
 		p.refuse(w, r, name, err)
 		return
 	}
@@ -262,15 +269,21 @@ func (p *Proxy) upstreamFailed(rt *route) func(http.ResponseWriter, *http.Reques
 	}
 }
 
-// refuse answers err without calling an upstream.
+// refuse answers err without calling an upstream, logging the refusal as
+// a warning.
 func (p *Proxy) refuse(w http.ResponseWriter, r *http.Request, route string, err error) {
+	p.refuseAt(w, r, route, err, slog.LevelWarn)
+}
+
+// refuseAt is refuse, logging the refusal at level.
+func (p *Proxy) refuseAt(w http.ResponseWriter, r *http.Request, route string, err error, level slog.Level) {
 	var ce *core.Error
 	if !errors.As(err, &ce) || ce.Code == core.CodeInternal {
 		p.log.Error("proxy token check failed", "route", route, "method", r.Method, "err", err)
 		writeError(w, http.StatusInternalServerError, core.NewError(core.CodeInternal, "internal error"))
 		return
 	}
-	p.log.Warn("proxy request refused", "route", route, "method", r.Method, "code", string(ce.Code))
+	p.log.Log(r.Context(), level, "proxy request refused", "route", route, "method", r.Method, "code", string(ce.Code))
 	writeError(w, statusFor(ce.Code), &core.Error{Code: ce.Code, Message: ce.Message})
 }
 

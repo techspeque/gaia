@@ -229,6 +229,89 @@ func TestSessionPathResolution(t *testing.T) {
 	}
 }
 
+// A default directory that exists but fails its check is left out and
+// reported, with why; a missing one is not. The log gets one line on the
+// first check that finds one, none while nothing changes, and one each
+// time the set changes.
+func TestSessionPathSkippedReported(t *testing.T) {
+	home := t.TempDir()
+	local := mkdirMode(t, filepath.Join(home, ".local", "bin"), 0o775)
+	var log strings.Builder
+	sp, err := NewSessionPath(nil, home, os.Getuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp.Log = logger(&log)
+	lines := func() []string {
+		s := strings.TrimSpace(log.String())
+		if s == "" {
+			return nil
+		}
+		return strings.Split(s, "\n")
+	}
+
+	skipped := sp.Skipped()
+	if len(skipped) != 1 || skipped[0].Dir != local || !strings.Contains(skipped[0].Reason, local+" has mode 0775") {
+		t.Fatalf("skipped %+v, want %s at 0775 (and not the missing ~/.opencode/bin)", skipped, local)
+	}
+	if l := lines(); len(l) != 1 || !strings.Contains(l[0], "level=WARN") || !strings.Contains(l[0], local) {
+		t.Fatalf("log after the first check: %q", l)
+	}
+	if _, defaults := dirsOf(t, sp); len(defaults) != 0 {
+		t.Errorf("defaults %q, want the bad one left out", defaults)
+	}
+	sp.Skipped()
+	if l := lines(); len(l) != 1 {
+		t.Errorf("an unchanged set logged again: %q", l)
+	}
+
+	// Fixed: one note, and nothing left out.
+	mkdirMode(t, local, 0o755)
+	if s := sp.Skipped(); len(s) != 0 {
+		t.Errorf("skipped after the fix: %+v", s)
+	}
+	if l := lines(); len(l) != 2 || !strings.Contains(l[1], "level=INFO") {
+		t.Errorf("log after the fix: %q", l)
+	}
+
+	// None left out at the first check: nothing logged.
+	log.Reset()
+	quiet, _ := NewSessionPath(nil, home, os.Getuid())
+	quiet.Log = logger(&log)
+	if s := quiet.Skipped(); len(s) != 0 || log.Len() != 0 {
+		t.Errorf("nothing left out: skipped %+v, log %q", s, log.String())
+	}
+}
+
+// A start whose program is on no directory of the PATH names the default
+// directories left out, and why, in its error.
+func TestStartSessionNotFoundNamesSkipped(t *testing.T) {
+	m := openManager(t, baseConfig(newRoot(t), nil))
+	home := t.TempDir()
+	oc := mkdirMode(t, filepath.Join(home, ".opencode", "bin"), 0o775)
+	copyAgent(t, oc, "myagent")
+	sp, err := NewSessionPath(nil, home, os.Getuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &LocalSessions{Manager: m, WorkDir: t.TempDir(), SessionPath: sp,
+		Env: func() []string { return []string{"PATH=/nonexistent"} }}
+	_, err = l.StartSession(ctxT(t), core.NodeStartRequest{
+		ID: newID(t), Mode: core.SessionHeadless, Argv: []string{"myagent"},
+	})
+	var ce *core.Error
+	if !errors.As(err, &ce) || !strings.Contains(ce.Message, "not found in the session's PATH") ||
+		!strings.Contains(ce.Message, "left out of the session's PATH: "+oc+" has mode 0775") {
+		t.Errorf("start error: %v, want it to name %s left out", err, oc)
+	}
+
+	// Any other error is returned as it is.
+	other := core.NewError(core.CodeInvalidArgument, "cannot run \"x\": not an executable file")
+	if got := withSkipped(other, []core.SkippedDir{{Dir: oc, Reason: "r"}}); got != error(other) {
+		t.Errorf("withSkipped changed %v to %v", other, got)
+	}
+}
+
 func TestStartSessionWithSessionPath(t *testing.T) {
 	m := openManager(t, baseConfig(newRoot(t), nil))
 	home := t.TempDir()

@@ -1,11 +1,15 @@
 package node
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/techspeque/gaia/internal/core"
 )
@@ -38,6 +42,15 @@ type SessionPath struct {
 	named    []string
 	defaults []string
 	uid      int
+
+	// Log, when set, takes one line each time the set of default
+	// directories left out changes, the first check included: a warning
+	// naming each and why, or a note that none is any more.
+	Log *slog.Logger
+
+	mu      sync.Mutex
+	checked bool
+	skipped []core.SkippedDir // as last reported
 }
 
 // NewSessionPath builds the SessionPath of the --session-path values
@@ -107,12 +120,20 @@ func CheckSessionPathDir(dir string, uid int) error {
 // order. A default directory that fails is left out; a named one that
 // fails is a *core.Error with reason start_failed saying why.
 func (s *SessionPath) Dirs() (named, defaults []string, err error) {
+	named, defaults, _, err = s.check()
+	return named, defaults, err
+}
+
+// check is Dirs, also returning the default directories that exist but
+// were left out, and why (a missing one is not listed: the client is
+// simply not installed there). It reports a change of that set to Log.
+func (s *SessionPath) check() (named, defaults []string, skipped []core.SkippedDir, err error) {
 	if s == nil {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	for _, d := range s.named {
 		if err := CheckSessionPathDir(d, s.uid); err != nil {
-			return nil, nil, (&core.Error{
+			return nil, nil, nil, (&core.Error{
 				Code:    core.CodeUnavailable,
 				Message: fmt.Sprintf("the node's --session-path %s is refused: %v", d, err),
 				Details: map[string]string{"path": d},
@@ -121,11 +142,55 @@ func (s *SessionPath) Dirs() (named, defaults []string, err error) {
 		named = append(named, d)
 	}
 	for _, d := range s.defaults {
-		if CheckSessionPathDir(d, s.uid) == nil {
+		err := CheckSessionPathDir(d, s.uid)
+		if err == nil {
 			defaults = append(defaults, d)
+			continue
 		}
+		if _, serr := os.Lstat(d); errors.Is(serr, fs.ErrNotExist) {
+			continue
+		}
+		skipped = append(skipped, core.SkippedDir{Dir: d, Reason: err.Error()})
 	}
-	return named, defaults, nil
+	s.report(skipped)
+	return named, defaults, skipped, nil
+}
+
+// Skipped checks the default directories now and returns those left out,
+// and why. It reports a change to Log, so a daemon calls it once at start.
+func (s *SessionPath) Skipped() []core.SkippedDir {
+	_, _, skipped, _ := s.check()
+	return skipped
+}
+
+// report logs skipped when it differs from what was last reported: one
+// warning when any directory is left out, one note when none is any more.
+func (s *SessionPath) report(skipped []core.SkippedDir) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.checked && slices.Equal(s.skipped, skipped) {
+		return
+	}
+	first := !s.checked
+	s.checked, s.skipped = true, slices.Clone(skipped)
+	if s.Log == nil || (first && len(skipped) == 0) {
+		return
+	}
+	if len(skipped) == 0 {
+		s.Log.Info("no default session-path directory is left out of the session's PATH now")
+		return
+	}
+	s.Log.Warn("default session-path directories left out of the session's PATH",
+		"skipped", skippedText(skipped))
+}
+
+// skippedText is skipped as one line: each directory with why.
+func skippedText(skipped []core.SkippedDir) string {
+	parts := make([]string, len(skipped))
+	for i, d := range skipped {
+		parts[i] = d.Reason
+	}
+	return strings.Join(parts, "; ")
 }
 
 // envPath is the value of the last PATH in env.
@@ -195,6 +260,23 @@ func pathDirs(pathList, workDir string) []string {
 		dirs[i] = d
 	}
 	return dirs
+}
+
+// notInPath is the text of every error saying a program is not on the
+// session's PATH (resolveClient here, lookPath in internal/supervise).
+const notInPath = "not found in the session's PATH"
+
+// withSkipped adds to a start error saying the program is not on the
+// session's PATH the default directories that were left out of it, and
+// why; any other error, or none left out, is returned as it is.
+func withSkipped(err error, skipped []core.SkippedDir) error {
+	ce, ok := err.(*core.Error)
+	if len(skipped) == 0 || !ok || !strings.Contains(ce.Message, notInPath) {
+		return err
+	}
+	out := *ce
+	out.Message += "; left out of the session's PATH: " + skippedText(skipped)
+	return &out
 }
 
 // searchedPath says, for a "not found" error, which directories of the

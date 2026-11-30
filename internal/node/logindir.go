@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/techspeque/gaia/internal/core"
@@ -248,6 +249,33 @@ func loginRoot(goos, runtimeDir, node string) string {
 		node = "node"
 	}
 	return filepath.Join(runtimeDir, "gaia", node, "sessions")
+}
+
+// runUserRoot is where systemd-logind makes each user's runtime directory,
+// /run/user/<uid>: memory-backed, the user's own. Replaced in tests.
+var runUserRoot = "/run/user"
+
+// runtimeDir is the user runtime directory for login directories: xdg
+// ($XDG_RUNTIME_DIR) when it names one; else, on Linux, <runUser>/<uid>
+// when it is a directory owned by uid and closed to group and others, as
+// systemd-logind makes it, even with the variable unset (a service
+// installed from a shell without it); else "".
+func runtimeDir(goos, xdg, runUser string, uid int) string {
+	if xdg != "" {
+		return xdg
+	}
+	if goos != "linux" || runUser == "" {
+		return ""
+	}
+	d := filepath.Join(runUser, strconv.Itoa(uid))
+	fi, err := os.Lstat(d)
+	if err != nil || !fi.IsDir() || fi.Mode().Perm()&0o077 != 0 {
+		return ""
+	}
+	if owner, err := fileOwner(fi); err != nil || owner != uid {
+		return ""
+	}
+	return d
 }
 
 // LoginDir is the private directory of the session with id into which a

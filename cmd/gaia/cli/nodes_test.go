@@ -244,14 +244,17 @@ func TestClientsFixture(t *testing.T) {
 	if err := json.Unmarshal(want, &raw); err != nil {
 		t.Fatal(err)
 	}
-	zeroRow, _ := json.Marshal(core.NodeClients{Clients: []core.NodeClient{}})
+	zeroRow, _ := json.Marshal(core.NodeClients{Clients: []core.NodeClient{}, Skipped: []core.SkippedDir{}})
 	zeroClient, _ := json.Marshal(core.NodeClient{Searched: []string{}})
+	zeroSkipped, _ := json.Marshal(core.SkippedDir{})
+	skipped := 0
 	for _, r := range raw.Nodes {
 		if got, want := jsonKinds(t, r), jsonKinds(t, zeroRow); !reflect.DeepEqual(got, want) {
 			t.Errorf("fixture row fields %v, core.NodeClients encodes %v", sortedPairs(got), sortedPairs(want))
 		}
 		var row struct {
 			Clients []json.RawMessage `json:"clients"`
+			Skipped []json.RawMessage `json:"skipped"`
 		}
 		_ = json.Unmarshal(r, &row)
 		for _, c := range row.Clients {
@@ -259,6 +262,15 @@ func TestClientsFixture(t *testing.T) {
 				t.Errorf("fixture client fields %v, core.NodeClient encodes %v", sortedPairs(got), sortedPairs(want))
 			}
 		}
+		for _, s := range row.Skipped {
+			skipped++
+			if got, want := jsonKinds(t, s), jsonKinds(t, zeroSkipped); !reflect.DeepEqual(got, want) {
+				t.Errorf("fixture skipped fields %v, core.SkippedDir encodes %v", sortedPairs(got), sortedPairs(want))
+			}
+		}
+	}
+	if skipped == 0 {
+		t.Error("the fixture has no skipped directory to check")
 	}
 }
 
@@ -277,6 +289,7 @@ func TestClientsText(t *testing.T) {
 		{"NODE", "CLIENT", "PATH", "FOUND BY"},
 		{"gaia-studio", "claude", "/opt/agents/bin/claude", "named"},
 		{"gaia-studio", "opencode", "not found (searched /opt/agents/bin, /usr/local/bin, /usr/bin, /bin, /home/user/.local/bin)", "-"},
+		{"gaia-studio", "-", "left out of the PATH: /home/user/.opencode/bin has mode 0775, writable by group or others (chmod go-w)", "default"},
 		{"node-b", "-", `unavailable: node "node-b" is offline (last seen 2026-11-27T14:00:00Z)`, "-"},
 	}
 	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
@@ -379,6 +392,10 @@ func TestNodesClientsAgainstHost(t *testing.T) {
 	}
 	homeB := t.TempDir()
 	defB := binDir(t, filepath.Join(homeB, ".local", "bin"), "claude")
+	skipB := binDir(t, filepath.Join(homeB, ".opencode", "bin"), "opencode")
+	if err := os.Chmod(skipB, 0o775); err != nil {
+		t.Fatal(err)
+	}
 	spB, err := node.NewSessionPath(nil, homeB, uid)
 	if err != nil {
 		t.Fatal(err)
@@ -428,6 +445,9 @@ func TestNodesClientsAgainstHost(t *testing.T) {
 	if cl := got[key{"node-b", "opencode"}]; cl.Found || !slices.Equal(cl.Searched, []string{system, defB}) {
 		t.Errorf("node-b opencode: %+v", cl)
 	}
+	if s := rows["node-b"].Skipped; len(s) != 1 || s[0].Dir != skipB {
+		t.Errorf("node-b skipped: %+v, want %s", s, skipB)
+	}
 	for name, want := range map[string]string{"node-off": "is offline", "node-old": "too old to report its clients"} {
 		if r := rows[name]; r.State != core.ClientsUnavailable || !strings.Contains(r.Reason, want) {
 			t.Errorf("%s: %+v, want unavailable saying %q", name, r, want)
@@ -436,7 +456,7 @@ func TestNodesClientsAgainstHost(t *testing.T) {
 
 	code, out, errOut = runCmd(Nodes, c, "clients")
 	if code != 0 || !strings.Contains(out, "FOUND BY") || !strings.Contains(out, filepath.Join(named, "claude")) ||
-		!strings.Contains(out, "unavailable: ") {
+		!strings.Contains(out, "unavailable: ") || !strings.Contains(out, "left out of the PATH: "+skipB+" has mode 0775") {
 		t.Errorf("text: exit %d\n%s%s", code, out, errOut)
 	}
 }
