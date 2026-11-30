@@ -12,11 +12,12 @@ import (
 
 // The words a --session-path value may be instead of a directory.
 const (
-	// SessionPathDefault stands for DefaultSessionPathDirs, each added only
-	// when it passes CheckSessionPathDir.
-	SessionPathDefault = "default"
-	// SessionPathNone, alone, adds no directory.
+	// SessionPathNone leaves the defaults (DefaultSessionPathDirs) out. It
+	// may be combined with named directories.
 	SessionPathNone = "none"
+	// SessionPathDefault is refused: the defaults are there unless
+	// SessionPathNone says otherwise.
+	SessionPathDefault = "default"
 )
 
 // DefaultSessionPathDirs are the directories, under the node user's home,
@@ -26,60 +27,50 @@ func DefaultSessionPathDirs(home string) []string {
 	return []string{filepath.Join(home, ".local", "bin"), filepath.Join(home, ".opencode", "bin")}
 }
 
-// pathDir is one directory of a SessionPath. A named one (the person gave
-// it) refuses the session when it fails its check; a default one is left
-// out.
-type pathDir struct {
-	dir   string
-	named bool
-}
-
-// SessionPath is the directories a node appends to the end of every
-// session's PATH, after the directories already on it, so a system
-// directory wins over an added one. Each is checked at every session start
-// (CheckSessionPathDir). The zero value adds nothing.
+// SessionPath is how a node builds every session's PATH, in this order:
+// the named directories (--session-path DIR, in the order given), then
+// the PATH of the node's own environment unchanged, then the defaults
+// (DefaultSessionPathDirs) unless SessionPathNone left them out. A named
+// directory wins over a system one, and a default never does. Each added
+// directory is checked at every session start (CheckSessionPathDir). The
+// zero value adds nothing.
 type SessionPath struct {
-	dirs []pathDir
-	uid  int
+	named    []string
+	defaults []string
+	uid      int
 }
 
 // NewSessionPath builds the SessionPath of the --session-path values
-// (DIR, SessionPathDefault or SessionPathNone) for the user uid with home
-// directory home. No value means SessionPathDefault. A named DIR must be
-// absolute and pass CheckSessionPathDir now; the error says which value
-// failed and why.
+// (DIR or SessionPathNone) for the user uid with home directory home. A
+// named DIR must be absolute and pass CheckSessionPathDir now; the error
+// says which value failed and why. SessionPathDefault is refused.
 func NewSessionPath(values []string, home string, uid int) (*SessionPath, error) {
 	sp := &SessionPath{uid: uid}
-	if len(values) == 0 {
-		values = []string{SessionPathDefault}
-	}
-	add := func(d pathDir) {
-		for i, have := range sp.dirs {
-			if have.dir == d.dir {
-				sp.dirs[i].named = have.named || d.named
-				return
-			}
-		}
-		sp.dirs = append(sp.dirs, d)
-	}
+	none := false
 	for _, v := range values {
 		switch {
 		case v == SessionPathNone:
-			if len(values) > 1 {
-				return nil, fmt.Errorf("--session-path %s cannot be combined with another --session-path", SessionPathNone)
-			}
+			none = true
 		case v == SessionPathDefault:
-			for _, d := range DefaultSessionPathDirs(home) {
-				add(pathDir{dir: d})
-			}
+			return nil, fmt.Errorf("--session-path %s is removed: the defaults (~/.local/bin, ~/.opencode/bin) come after the node's PATH unless --session-path %s leaves them out",
+				SessionPathDefault, SessionPathNone)
 		case !filepath.IsAbs(v):
-			return nil, fmt.Errorf("--session-path %q: name an absolute directory, %s or %s", v, SessionPathDefault, SessionPathNone)
+			return nil, fmt.Errorf("--session-path %q: name an absolute directory or %s", v, SessionPathNone)
 		default:
 			d := filepath.Clean(v)
 			if err := CheckSessionPathDir(d, uid); err != nil {
 				return nil, fmt.Errorf("--session-path %s: %w", d, err)
 			}
-			add(pathDir{dir: d, named: true})
+			if !slices.Contains(sp.named, d) {
+				sp.named = append(sp.named, d)
+			}
+		}
+	}
+	if !none {
+		for _, d := range DefaultSessionPathDirs(home) {
+			if !slices.Contains(sp.named, d) {
+				sp.defaults = append(sp.defaults, d)
+			}
 		}
 	}
 	return sp, nil
@@ -111,35 +102,48 @@ func CheckSessionPathDir(dir string, uid int) error {
 	return nil
 }
 
-// Dirs checks every directory now and returns those to add, in order. A
-// default directory that fails is left out; a named one that fails is a
-// *core.Error with reason start_failed saying why.
-func (s *SessionPath) Dirs() ([]string, error) {
+// Dirs checks every directory now and returns the named ones, which go
+// before the node's PATH, and the defaults, which go after it, each in
+// order. A default directory that fails is left out; a named one that
+// fails is a *core.Error with reason start_failed saying why.
+func (s *SessionPath) Dirs() (named, defaults []string, err error) {
 	if s == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
-	out := make([]string, 0, len(s.dirs))
-	for _, d := range s.dirs {
-		if err := CheckSessionPathDir(d.dir, s.uid); err != nil {
-			if !d.named {
-				continue
-			}
-			return nil, (&core.Error{
+	for _, d := range s.named {
+		if err := CheckSessionPathDir(d, s.uid); err != nil {
+			return nil, nil, (&core.Error{
 				Code:    core.CodeUnavailable,
-				Message: fmt.Sprintf("the node's --session-path %s is refused: %v", d.dir, err),
-				Details: map[string]string{"path": d.dir},
+				Message: fmt.Sprintf("the node's --session-path %s is refused: %v", d, err),
+				Details: map[string]string{"path": d},
 			}).WithReason(core.ExitStartFailed)
 		}
-		out = append(out, d.dir)
+		named = append(named, d)
 	}
-	return out, nil
+	for _, d := range s.defaults {
+		if CheckSessionPathDir(d, s.uid) == nil {
+			defaults = append(defaults, d)
+		}
+	}
+	return named, defaults, nil
 }
 
-// withSessionPath returns env with dirs appended to the end of its PATH,
-// each unless PATH has it already; PATH is set to dirs when env has none.
-// env itself is not changed.
-func withSessionPath(env, dirs []string) []string {
-	if len(dirs) == 0 {
+// envPath is the value of the last PATH in env.
+func envPath(env []string) string {
+	for i := len(env) - 1; i >= 0; i-- {
+		if v, ok := strings.CutPrefix(env[i], "PATH="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+// withSessionPath returns env with its PATH made of named, then the
+// directories PATH has, then defaults; a directory already earlier in the
+// list is not repeated. PATH is set when env has none and there is a
+// directory to add. env itself is not changed.
+func withSessionPath(env, named, defaults []string) []string {
+	if len(named) == 0 && len(defaults) == 0 {
 		return env
 	}
 	at := -1
@@ -149,15 +153,18 @@ func withSessionPath(env, dirs []string) []string {
 			break
 		}
 	}
-	var list []string
+	var have []string
 	if at >= 0 {
 		if v := strings.TrimPrefix(env[at], "PATH="); v != "" {
-			list = filepath.SplitList(v)
+			have = filepath.SplitList(v)
 		}
 	}
-	for _, d := range dirs {
-		if !slices.Contains(list, d) {
-			list = append(list, d)
+	var list []string
+	for _, part := range [][]string{named, have, defaults} {
+		for _, d := range part {
+			if !slices.Contains(list, d) {
+				list = append(list, d)
+			}
 		}
 	}
 	out := slices.Clone(env)
@@ -170,12 +177,12 @@ func withSessionPath(env, dirs []string) []string {
 	return out
 }
 
-// searchedPath says, for a "not found" error, which directories of the
-// PATH list pathList were searched, in order, relative ones resolved
-// against workDir.
-func searchedPath(pathList, workDir string) string {
+// pathDirs is the PATH list pathList as a search goes through it, in
+// order: an empty entry is the working directory, and a relative one is
+// resolved against workDir.
+func pathDirs(pathList, workDir string) []string {
 	if pathList == "" {
-		return "the session has no PATH"
+		return nil
 	}
 	dirs := filepath.SplitList(pathList)
 	for i, d := range dirs {
@@ -187,5 +194,15 @@ func searchedPath(pathList, workDir string) string {
 		}
 		dirs[i] = d
 	}
-	return "searched " + strings.Join(dirs, ", ")
+	return dirs
+}
+
+// searchedPath says, for a "not found" error, which directories of the
+// PATH list pathList were searched, in order, relative ones resolved
+// against workDir.
+func searchedPath(pathList, workDir string) string {
+	if pathList == "" {
+		return "the session has no PATH"
+	}
+	return "searched " + strings.Join(pathDirs(pathList, workDir), ", ")
 }

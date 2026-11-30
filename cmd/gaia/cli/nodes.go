@@ -7,7 +7,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -70,6 +72,9 @@ func Nodes(args []string, env Env) int {
 	if len(args) > 0 && args[0] == "remove" {
 		return nodesRemove(args[1:], env)
 	}
+	if len(args) > 0 && args[0] == "clients" {
+		return nodesClients(args[1:], env)
+	}
 	fs := flag.NewFlagSet("gaia nodes", flag.ContinueOnError)
 	// The parser's own diagnostic lacks the "gaia: " prefix; discard it and
 	// report the returned error instead.
@@ -78,7 +83,7 @@ func Nodes(args []string, env Env) int {
 	fs.StringVar(&output, "o", "text", "output format: text or json")
 	fs.StringVar(&output, "output", "text", "output format: text or json")
 	usage := func() {
-		fmt.Fprintln(env.Stderr, "usage: gaia nodes [-o text|json]\n       gaia nodes remove NAME")
+		fmt.Fprintln(env.Stderr, "usage: gaia nodes [-o text|json]\n       gaia nodes clients [-o text|json]\n       gaia nodes remove NAME")
 	}
 	fs.Usage = func() {}
 	err := fs.Parse(args)
@@ -153,6 +158,110 @@ func nodesRemove(args []string, env Env) int {
 		fmt.Fprintf(env.Stdout, "%s was online: it registers again at its next heartbeat unless `gaia node` is stopped on it\n", n.Name)
 	}
 	return 0
+}
+
+// clientsUsage is the usage line of `gaia nodes clients`.
+const clientsUsage = "usage: gaia nodes clients [-o text|json]"
+
+// nodesClients runs `gaia nodes clients [-o text|json]`: for every
+// registered node, where a session started now would find each agent
+// client. It exits 0 when the host answered, whatever the rows say.
+func nodesClients(args []string, env Env) int {
+	fs := flag.NewFlagSet("gaia nodes clients", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var output string
+	fs.StringVar(&output, "o", "text", "output format: text or json")
+	fs.StringVar(&output, "output", "text", "output format: text or json")
+	usage := func() {
+		fmt.Fprintln(env.Stderr, clientsUsage)
+		fmt.Fprintln(env.Stderr, "Shows, for every node, the program a session started now would run for each agent client, and which part of the session's PATH holds it: named (--session-path DIR), path (the node's own PATH) or default (~/.local/bin, ~/.opencode/bin). Starts nothing.")
+	}
+	fs.Usage = func() {}
+	err := fs.Parse(args)
+	fs.Usage = usage
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			usage()
+			return 0
+		}
+		return usageError(env.Stderr, fs, "gaia nodes clients: "+err.Error())
+	}
+	if fs.NArg() > 0 {
+		return usageError(env.Stderr, fs, fmt.Sprintf("gaia nodes clients: unexpected argument %q", fs.Arg(0)))
+	}
+	if output != "text" && output != "json" {
+		return usageError(env.Stderr, fs, fmt.Sprintf("gaia nodes clients: unknown output format %q, want text or json", output))
+	}
+	ctx := context.Background()
+	var l core.ListNodeClientsResponse
+	if _, err := env.Client.Connect(ctx); err != nil {
+		return env.Client.Fail(env.Stderr, err)
+	}
+	if _, err := env.Client.do(ctx, http.MethodGet, core.ClientsPath, &l); err != nil {
+		return env.Client.Fail(env.Stderr, err)
+	}
+	if output == "json" {
+		err = writeClientsJSON(env.Stdout, l)
+	} else {
+		err = writeClientsText(env.Stdout, l)
+	}
+	if err != nil {
+		return env.Client.Fail(env.Stderr, err)
+	}
+	return 0
+}
+
+// writeClientsJSON writes the `gaia nodes clients -o json` shape: the
+// API's ListNodeClientsResponse, two-space indented, with a trailing
+// newline. The shape is a contract
+// (testdata/contract/gaia/api-v1/node-clients.json).
+func writeClientsJSON(w io.Writer, l core.ListNodeClientsResponse) error {
+	if l.Nodes == nil {
+		l.Nodes = []core.NodeClients{}
+	}
+	for i := range l.Nodes {
+		if l.Nodes[i].Clients == nil {
+			l.Nodes[i].Clients = []core.NodeClient{}
+		}
+		for j := range l.Nodes[i].Clients {
+			if l.Nodes[i].Clients[j].Searched == nil {
+				l.Nodes[i].Clients[j].Searched = []string{}
+			}
+		}
+	}
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(l)
+}
+
+// writeClientsText writes a table: NODE, CLIENT, PATH, FOUND BY. A client
+// not found shows the directories searched; a node that did not answer is
+// one row saying why.
+func writeClientsText(w io.Writer, l core.ListNodeClientsResponse) error {
+	if len(l.Nodes) == 0 {
+		_, err := fmt.Fprintln(w, "no nodes registered")
+		return err
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "NODE\tCLIENT\tPATH\tFOUND BY")
+	for _, n := range l.Nodes {
+		if n.State != core.ClientsAvailable {
+			fmt.Fprintf(tw, "%s\t-\tunavailable: %s\t-\n", n.Node, n.Reason)
+			continue
+		}
+		for _, c := range n.Clients {
+			if !c.Found {
+				searched := "the session has no PATH"
+				if len(c.Searched) > 0 {
+					searched = "searched " + strings.Join(c.Searched, ", ")
+				}
+				fmt.Fprintf(tw, "%s\t%s\tnot found (%s)\t-\n", n.Node, c.Client, searched)
+				continue
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", n.Node, c.Client, c.Path, c.FoundBy)
+		}
+	}
+	return tw.Flush()
 }
 
 // writeNodesJSON writes the `gaia nodes -o json` shape: the API's

@@ -211,6 +211,12 @@ gaia node --host gaia-studio
 - **Removing a machine.** `gaia nodes remove NAME` removes a retired
   machine. A node still running registers again at its next heartbeat, so
   stop `gaia node` on it first.
+- **Where a node finds the agents.** `gaia nodes clients [-o text|json]`
+  shows, for every node and each agent client (`claude`, `opencode`), the
+  program a session started now would run and what found it (`named`,
+  `path` or `default`; see [The session's PATH](#the-sessions-path)), or
+  "not found" with the directories searched. It starts nothing. A node that
+  is offline or too old to answer is one `unavailable` row saying why.
 
 ## Running Metis agents on a node
 
@@ -465,22 +471,37 @@ gaia service uninstall
 ### The session's PATH
 
 A service gets the system's short PATH, not your shell's, and `claude` and
-`opencode` install themselves under your home directory. So a node adds,
-at the end of every session's PATH, `~/.local/bin` (claude) and
-`~/.opencode/bin` (opencode), each only when it exists, is owned by you
-and is not writable by group or others; one that fails is left out. The
-directories already on PATH come first, so a system `claude` wins over
-yours. Nothing reads your shell profile.
+`opencode` install themselves under your home directory. So a node builds
+every session's PATH in this order:
 
-To choose the directories, give `--session-path` (repeatable) to
-`gaia node`, `gaia host --node` or `gaia service install`, which writes it
-into the unit:
+1. **named:** each directory you give with `--session-path DIR`, in the
+   order given;
+2. **path:** the PATH the node's own environment has, unchanged (what
+   `which` answers in the service's environment; nothing reads your shell
+   profile);
+3. **default:** `~/.local/bin` (claude) and `~/.opencode/bin` (opencode),
+   each only when it exists, is owned by you and is not writable by group
+   or others; one that fails is left out.
+
+So a directory you name wins over a system one, and a default never does.
+A directory already earlier in the list is not repeated.
+`gaia nodes clients` shows what each node finds, and by which step.
+
+`--session-path` is repeatable and takes two kinds of value, on
+`gaia node`, `gaia host --node` or `gaia service install` (which writes it
+into the unit):
+
+- **`DIR`**: an absolute directory put first, before the node's PATH;
+- **`none`**: leaves the defaults out. It may be combined with `DIR`.
 
 ```sh
-gaia service install node --host gaia-studio --session-path /opt/agents/bin                          # replaces the two
-gaia service install node --host gaia-studio --session-path default --session-path /opt/agents/bin   # adds one to them
-gaia service install node --host gaia-studio --session-path none                                     # adds nothing
+gaia service install node --host gaia-studio --session-path /opt/agents/bin                          # /opt/agents/bin, then PATH, then the defaults
+gaia service install node --host gaia-studio --session-path /opt/agents/bin --session-path none      # /opt/agents/bin, then PATH
+gaia service install node --host gaia-studio --session-path none                                     # PATH only
 ```
+
+The word `default` is no longer taken: the defaults are there unless
+`none` says otherwise, and `--session-path default` is refused saying so.
 
 A directory you name must be absolute, owned by you and not writable by
 group or others (`chmod go-w DIR`). One that is not refuses the install

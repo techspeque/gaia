@@ -83,9 +83,9 @@ func openSessions(ctx context.Context, state, name string, reporter node.Reporte
 }
 
 // sessionPathUsage is the help of --session-path, on every daemon command.
-const sessionPathUsage = "directory added to the end of every session's PATH, repeatable: an absolute DIR, owned by this user and not group or other writable; " +
-	"default (~/.local/bin and ~/.opencode/bin, each when it exists and passes the same checks); or none. Naming one replaces the default; " +
-	"the default when not given"
+const sessionPathUsage = "directory put before the node's own PATH in every session's PATH, repeatable, in order: an absolute DIR, owned by this user and not group or other writable; " +
+	"or none, which leaves out the defaults (~/.local/bin and ~/.opencode/bin, added after the node's PATH, each when it exists and passes the same checks). " +
+	"`gaia nodes clients` shows where each node finds each client"
 
 // sessionPath builds the node.SessionPath of the --session-path values for
 // this user, whose home directory home returns.

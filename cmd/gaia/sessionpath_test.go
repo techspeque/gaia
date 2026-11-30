@@ -30,10 +30,12 @@ func TestServiceSessionPath(t *testing.T) {
 		args  []string
 		flags []string
 	}{
-		{[]string{"node", "--host", "h1", "--session-path", "default", "--session-path", good + "/"},
-			[]string{state, "--session-path=default", "--session-path=" + good, "--host=h1"}},
+		{[]string{"node", "--host", "h1", "--session-path", good + "/"},
+			[]string{state, "--session-path=" + good, "--host=h1"}},
 		{[]string{"host", "--node", "--session-path", "none"},
 			[]string{state, "--session-path=none", "--node"}},
+		{[]string{"host", "--node", "--session-path", good, "--session-path", "none"},
+			[]string{state, "--session-path=" + good, "--session-path=none", "--node"}},
 	} {
 		var errOut bytes.Buffer
 		sa, code := parseServiceArgs(c.args, "linux", env, home, &errOut)
@@ -50,7 +52,7 @@ func TestServiceSessionPath(t *testing.T) {
 		{[]string{"host", "--session-path", good}, 2, "--session-path needs --node"},
 		{[]string{"node", "--host", "h", "--session-path", shared}, 1, "writable by group or others"},
 		{[]string{"node", "--host", "h", "--session-path", "bin"}, 1, "absolute"},
-		{[]string{"host", "--node", "--session-path", "none", "--session-path", good}, 1, "cannot be combined"},
+		{[]string{"node", "--host", "h", "--session-path", "default"}, 1, "--session-path default is removed"},
 	} {
 		var errOut bytes.Buffer
 		_, code := parseServiceArgs(c.args, "linux", env, home, &errOut)
@@ -80,6 +82,8 @@ func TestDaemonSessionPathRefused(t *testing.T) {
 			[]string{"--host", "h", "--state", state, "--session-path", shared}, 1, "writable by group or others"},
 		{func(a []string, w *bytes.Buffer) int { return runHost(a, w, "linux") },
 			[]string{"--node", "--state", state, "--session-path", shared}, 1, "writable by group or others"},
+		{func(a []string, w *bytes.Buffer) int { return runNode(a, w, "linux") },
+			[]string{"--host", "h", "--state", state, "--session-path", "default"}, 1, "--session-path default is removed"},
 		{func(a []string, w *bytes.Buffer) int { return runHost(a, w, "linux") },
 			[]string{"--state", state, "--session-path", "none"}, 2, "--session-path needs --node"},
 	} {

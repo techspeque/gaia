@@ -254,6 +254,7 @@ func (s *Server) patterns(socket bool) *patternMux {
 	mux.HandleFunc(core.NodesPath, s.methods(nodes))
 	mux.HandleFunc(core.NodesPath+"/{name}", s.methods(map[string]handler{http.MethodDelete: s.removeHTTP}))
 	s.sessionRoutes(mux, socket)
+	s.clientRoutes(mux)
 	s.credentialRoutes(mux, socket)
 	s.profileRoutes(mux)
 	s.usageRoutes(mux)
