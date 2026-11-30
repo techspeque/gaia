@@ -135,7 +135,7 @@ Decisions made in this plan (Human, 2026-11-28):
 ## Dependencies
 
 - Requires: Phase 1's workstreams complete (they are); `phase-1-gate` stays parked until this phase's gate run
-- External, for the gate only: two Claude subscriptions, a ChatGPT subscription signed in through opencode, an Anthropic API key and an OpenAI API key with a small budget. Adding them is the Human's; the gate agent uses profile names and never sees a value
+- External, for the gate only: one Claude subscription (two until the Human decided on 2026-11-30 that one is used, with no fake second token), a ChatGPT subscription signed in through opencode, an Anthropic API key and an OpenAI API key with a small budget. Adding them is the Human's; the gate agent uses profile names and never sees a value
 - External: two machines on a tailnet, as for Phase 1, with `git` and `metis`, and push access to a test repository. Nodes need `claude` and `opencode` installed and never signed in: a node holds no agent login of its own
 - New dependencies: none new to the module graph is expected. `golang.org/x/crypto` (argon2, chacha20poly1305) is already an indirect dependency and becomes direct. A change to that must pass `make licenses` and `make vulncheck` for all six release targets (ADR-0002 rule 3)
 - Build: every build, test and release carries the `ts_omit_peerapiserver` tag, as the Makefile and `.goreleaser.yaml` set it
@@ -529,6 +529,7 @@ Composition scenarios to validate:
 - [ ] (Phase 1) Scrollback, logs and API responses contain none of the test secrets planted in a session's output
 - [ ] (Phase 1) Every `-o json` output matches its recorded fixture, and the launcher contract document is marked v1
 - [ ] Two concurrent sessions on a profile whose pool holds two subscriptions are each lent a different one, and `gaia ls` and `gaia usage` show which
+  - Not run at the gate. Decided by the Human on 2026-11-30: there is one Claude subscription and no fake second token. The evidence for a pool of two is the tests of workstream 2.4
 - [ ] A second opencode session on a pool of one ChatGPT login waits while the first runs, says so, and starts when the first ends, with no new sign-in, including after the first ran long enough for its login to be refreshed
 - [ ] On a node where the client has a local login of another account, a profile session uses the lent credential and not the local one
 - [ ] A real Claude Code session and a real opencode session each complete a prompt through an API-key profile; the provider's key is on neither node, and `gaia usage` shows their tokens
