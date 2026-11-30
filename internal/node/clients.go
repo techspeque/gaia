@@ -126,5 +126,8 @@ func (c *SessionClient) Clients(ctx context.Context) ([]core.NodeClient, error) 
 	return res.Clients, nil
 }
 
-// clientsTimeout bounds a node's answer to Clients.
-const clientsTimeout = 10 * time.Second
+// clientsTimeout bounds a node's answer to Clients. It is half the CLI's
+// 10-second request timeout, which starts earlier and encloses it, so a
+// node that never answers is an unavailable row before `gaia nodes
+// clients` itself gives up.
+const clientsTimeout = 5 * time.Second

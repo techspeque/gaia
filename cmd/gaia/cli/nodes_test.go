@@ -441,6 +441,47 @@ func TestNodesClientsAgainstHost(t *testing.T) {
 	}
 }
 
+// A registered node that accepts the request but never answers is an
+// unavailable row, and `gaia nodes clients` exits 0: the host's lookup,
+// at its default timeout, gives up before the CLI's default timeout.
+func TestNodesClientsUnresponsiveNode(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	router := clientsRouter{}
+	srv := host.New(st, host.Options{Nodes: router})
+	if _, err := srv.Register(ctx, core.RegisterNodeRequest{Name: "node-slow", TailnetIdentity: "id-node-slow",
+		OS: "linux", Arch: "amd64", GaiaVersion: "0.1.0", APIVersion: core.APIVersion}); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	api := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer api.Close()
+	defer close(release)
+	router["node-slow"] = &node.SessionClient{HTTP: api.Client(), BaseURL: api.URL}
+	c := &Client{Dir: fakeDaemon(t, srv.Handler())}
+
+	code, out, errOut := runCmd(Nodes, c, "clients", "-o", "json")
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errOut)
+	}
+	var l core.ListNodeClientsResponse
+	if err := json.Unmarshal([]byte(out), &l); err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Nodes) != 1 || l.Nodes[0].State != core.ClientsUnavailable || !strings.Contains(l.Nodes[0].Reason, "did not answer") {
+		t.Errorf("rows %+v, want node-slow unavailable saying it did not answer", l.Nodes)
+	}
+}
+
 // jsonKeys is the set of object keys, by depth path, in a JSON document.
 func jsonKeys(t *testing.T, b []byte) []string {
 	t.Helper()
