@@ -15,13 +15,18 @@ make build-all   # the six release targets into dist/; fails if CGO is enabled
 ```
 
 `make verify` must pass before a change is merged. CI runs it on Linux on
-every push, with the user service test, the cross-compile of every target,
-the vulnerability check and the licence check, in one job. macOS is checked
-by the release workflow.
+every pull request to `main`, with the user service test, the
+cross-compile of every target, the vulnerability check and the licence
+check, in one job. Nothing runs on a push to a branch or after a merge. A
+pull request that changes only `.metis/` or Markdown files no test reads
+(AGENTS.md, CLAUDE.md, OVERVIEW.md, the testdata READMEs) runs nothing;
+README.md, SECURITY.md, CONTRIBUTING.md and `docs/` are read by tests and
+still run CI. macOS is checked by the release workflow.
 
 ## Releases
 
-A release is cut in two steps, both from `main` with CI green:
+A release is cut in two steps, both from `main` after the merged pull
+request's CI passed; the release workflow checks the tagged commit itself:
 
 1. Tag a release candidate, `vX.Y.Z-rc.1`, and push the tag. The release
    workflow builds, smoke-tests, signs and publishes it as a pre-release.
