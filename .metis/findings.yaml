@@ -546,3 +546,12 @@ findings:
       status: open
       cycle: 1
       file: cmd/gaia/cli/creds.go
+    - id: f-048
+      date: "2026-11-30"
+      slice: fix-0008
+      severity: P3
+      category: maint
+      finding: internal/core/credstore.go:9 — CredentialsWritablePath documents HTTP 204, while the handler returns HTTP 200 with {} as the brief specifies; update the comment to match the implemented contract.
+      status: advisory
+      cycle: 1
+      file: internal/core/credstore.go
