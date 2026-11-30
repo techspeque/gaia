@@ -515,8 +515,7 @@ Acceptance criteria:
 > (Phase 1) are the Phase 1 gate's own, with the real-agent scenario
 > changed to use credentials from Gaia. The `phase-1-gate` slice was
 > removed on 2026-11-29 (Human): this gate is the only one, and its run is
-> the evidence for both phases. The launcher contract is marked v1 in this
-> gate's change.
+> the evidence for both phases.
 
 Composition scenarios to validate:
 - [ ] (Phase 1) On two real machines with no agent signed in on either, `metis auto` on a real repository runs one slice with the coder on one node (Claude Code, subscription profile) and the reviewer on the other (opencode, ChatGPT subscription profile), both through `gaia run --profile … --wait`
@@ -527,7 +526,7 @@ Composition scenarios to validate:
 - [ ] (Phase 1) A dirty node checkout and a caller ahead of the remote both fail with 93 and change nothing
 - [ ] (Phase 1) Killing every Gaia process at an arbitrary moment leaves each checkout in a state a person can continue by hand
 - [ ] (Phase 1) Scrollback, logs and API responses contain none of the test secrets planted in a session's output
-- [ ] (Phase 1) Every `-o json` output matches its recorded fixture, and the launcher contract document is marked v1
+- [ ] (Phase 1) Every `-o json` output matches its recorded fixture
 - [ ] Two concurrent sessions on a profile whose pool holds two subscriptions are each lent a different one, and `gaia ls` and `gaia usage` show which
   - Not run at the gate. Decided by the Human on 2026-11-30: there is one Claude subscription and no fake second token. The evidence for a pool of two is the tests of workstream 2.4
 - [ ] A second opencode session on a pool of one ChatGPT login waits while the first runs, says so, and starts when the first ends, with no new sign-in, including after the first ran long enough for its login to be refreshed
@@ -542,10 +541,7 @@ Composition scenarios to validate:
 - [ ] Listening sockets on both machines: Gaia's TCP listeners are on the tailnet interface and 127.0.0.1 only, the forwarder exists only while an API-key session is live, and the only other socket is the tailnet client's WireGuard UDP port
 - [ ] A profile whose argv[0] is not its surface's client exits 92 on a real node and injects nothing
 
-Performance / resource checks:
-- [ ] (Phase 1) `gaia run --wait` adds under one second to a session's start on a LAN, with a profile
-- [ ] (Phase 1) A session producing 10 MB of output streams without loss and without unbounded memory in supervisor, node or host
+Performance / resource checks (the Human removed four on 2026-11-30 after gate run 1: the one-second start-up bound, the memory bounds after 10 MB of output and after 100 MB proxied, and the proxy latency bound; the launcher contract being marked v1 is no longer a gate check either):
+- [ ] (Phase 1) A session producing 10 MB of output streams without loss
 - [ ] (Phase 1) A session runs for eight hours on a gate machine with the caller disconnected throughout, started with an API-key profile whose token still works at the end
-- [ ] The proxy adds under 50 ms to the time to the first byte of a streamed response, median of 20 requests on a LAN, against the same request sent direct
-- [ ] Host and node resident memory after proxying 100 MB of streamed responses is within 20 MB of idle, and the figures are recorded in the README
 - [ ] After a node or the host returns from an outage, an API-key session's requests succeed again within 30 s
