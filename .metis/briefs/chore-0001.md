@@ -131,3 +131,20 @@ Wording: "CI green" in CONTRIBUTING's release steps now means the merged
 pull request's CI, because no run happens on `main` after a merge. A
 search for "every push" in README, CONTRIBUTING, docs/, .github/ and the
 ADRs finds nothing.
+
+### Reviewer validation
+
+Reviewed all four slice commits, including the seed commit. `metis log
+chore-0001 --validate -o json` passed. `actionlint` is not installed;
+Ruby's YAML parser successfully parsed both workflow files, followed by a
+manual read of the trigger, path filters and concurrency settings.
+`metis verify --post --slice chore-0001 --force` passed independently.
+The operating session's post-PR run confirmation remains the follow-up
+specified in the Test plan.
+
+1. Behavioral correctness — PASS: main-targeted PRs only, explicit document exclusions and per-PR cancellation (`.github/workflows/ci.yml:10-26`).
+2. Security and authorization correctness — PASS: read-only contents permission and checkout without persisted credentials (`.github/workflows/ci.yml:21-22,34-36`).
+3. Scope discipline — PASS: commit validation passed; implementation touches only declared paths (`.metis/briefs/chore-0001.md:48-55`).
+4. Test sufficiency — PASS: YAML parse and independent forced verification passed; tested documents remain included (`docs_test.go:53-67`, `.github/workflows/ci.yml:13-19`).
+5. Architectural fit — PASS: existing verify job and release boundary preserved; only trigger and concurrency behavior changed (`.github/workflows/ci.yml:28-62`, `CONTRIBUTING.md:24-29`).
+6. Maintainability — PASS: filter rationale and updated CI behavior documented (`.github/workflows/ci.yml:3-9`, `CONTRIBUTING.md:17-24`).
