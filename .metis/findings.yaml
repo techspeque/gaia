@@ -543,9 +543,12 @@ findings:
       severity: P2
       category: protocol
       finding: cmd/gaia/cli/creds.go:665 — CredentialsWritable tolerates only 404, but pre-fix hosts match GET /api/v1/credentials/writable through their methodless /credentials/{name} DELETE handler and return 405. Both add and rotate now abort before reading a secret against those hosts; reproduced with TestReviewLegacyWritableRoute (exit 1, zero prompts/writes). Treat the legacy 405 response as an unavailable preflight check and add a regression using the actual legacy route shape instead of only a synthetic 404.
-      status: open
+      status: resolved
+      resolved_by: 'commit bc66a3d3b3f5; test TestCredsCheckedBeforePrompt; bc66a3d: verified legacy methodless route returns 405; add and rotate proceed; independent forced post-verification green'
       cycle: 1
       file: cmd/gaia/cli/creds.go
+      commit: bc66a3d3b3f580db24ba3946ae6704e196ccf1b6
+      evidence: test TestCredsCheckedBeforePrompt
     - id: f-048
       date: "2026-11-30"
       slice: fix-0008
