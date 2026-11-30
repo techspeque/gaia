@@ -2,7 +2,9 @@
 #
 # Builds the six release targets with CGO off and the same build tags and
 # linker flags as the Makefile, then writes archives, a checksum file, one
-# SBOM per archive and keyless cosign signatures. The release is created as a
+# SBOM per archive and keyless cosign signatures. File names follow Ship's,
+# so one install.sh serves both: <app>-<tag>-<os>-<arch>.tar.gz holding one
+# directory of that name, and SHA256SUMS. The release is created as a
 # draft; .github/workflows/release.yml publishes it after the smoke tests
 # pass. A dry run is `goreleaser release --snapshot --clean --skip=sign`.
 version: 2
@@ -34,7 +36,8 @@ builds:
 archives:
   - id: gaia
     ids: [gaia]
-    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    name_template: "{{ .ProjectName }}-v{{ .Version }}-{{ .Os }}-{{ .Arch }}"
+    wrap_in_directory: true
     formats: [tar.gz]
     format_overrides:
       - goos: windows
@@ -44,7 +47,7 @@ archives:
       - README.md
 
 checksum:
-  name_template: checksums.txt
+  name_template: SHA256SUMS
   algorithm: sha256
 
 # One SPDX SBOM per archive, made with syft.
@@ -71,7 +74,12 @@ changelog:
   use: git
   sort: asc
 
+# A tag with a suffix (vX.Y.Z-rc.N) is a release candidate: published as a
+# pre-release, which GitHub never serves as the latest release.
 release:
   draft: true
   replace_existing_draft: true
   prerelease: auto
+  make_latest: "{{ if .Prerelease }}false{{ else }}true{{ end }}"
+  extra_files:
+    - glob: scripts/install.sh

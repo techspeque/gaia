@@ -1,76 +1,52 @@
 name: ci
 
+# One job per push. A pull request shows the run of its head commit; there
+# is no pull_request trigger, which would run everything a second time.
+# macOS and the release build are checked by release.yml, on every release
+# candidate and dry run.
 on:
   push:
-    branches: [main, "feature/**"]
-  pull_request:
+    branches: [main, "feature/**", "fix/**"]
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    name: verify (linux amd64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - run: make verify
-
-  # Installs a real user service (`gaia service install host --node`),
-  # checks `gaia nodes` answers through it, then uninstalls it.
-  service:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-      # The runner has no login session, so no systemd user manager. Start
-      # one with lingering: runner setup only; Gaia itself never runs this.
-      - if: runner.os == 'Linux'
+      - name: make verify
+        run: make verify
+      # Installs a real user service (`gaia service install host --node`),
+      # checks `gaia nodes` answers through it, then uninstalls it. The
+      # runner has no login session, so no systemd user manager. Start one
+      # with lingering: runner setup only; Gaia itself never runs this.
+      - name: user service, end to end
         run: |
           sudo loginctl enable-linger "$USER"
           uid=$(id -u)
           for _ in $(seq 50); do [ -S "/run/user/$uid/bus" ] && break; sleep 0.2; done
-          echo "XDG_RUNTIME_DIR=/run/user/$uid" >> "$GITHUB_ENV"
-      - run: GAIA_SERVICE_E2E=1 CGO_ENABLED=0 go test -tags ts_omit_peerapiserver -count=1 -v -run '^TestServiceE2E$' ./cmd/gaia
-
-  build-all:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-      - run: make build-all
-
-  # Fails on any known vulnerability reachable from Gaia's code, and proves
-  # it can fail on a planted one (testdata/vulnmod).
-  vulncheck:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-      - run: make vulncheck
-      - run: make vulncheck-proof
-
-  licenses:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-      - run: make licenses
+          export XDG_RUNTIME_DIR="/run/user/$uid"
+          GAIA_SERVICE_E2E=1 CGO_ENABLED=0 go test -tags ts_omit_peerapiserver -count=1 -v -run '^TestServiceE2E$' ./cmd/gaia
+      - name: every release target builds with CGO off
+        run: make build-all
+      # Fails on any known vulnerability reachable from Gaia's code, and
+      # proves it can fail on a planted one (testdata/vulnmod).
+      - name: vulnerabilities
+        run: |
+          make vulncheck
+          make vulncheck-proof
+      - name: licences
+        run: make licenses
