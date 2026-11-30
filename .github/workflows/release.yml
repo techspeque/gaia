@@ -1,8 +1,12 @@
 name: release
 
-# A v* tag builds, smoke-tests and publishes a release. A manual dispatch is
-# a dry run: the same build and smoke tests, nothing signed, nothing
-# published (ADR-0012 rule 3).
+# A tag builds, smoke-tests, signs and publishes (ADR-0012 rule 3):
+#   vX.Y.Z-rc.N  a release candidate, published as a pre-release. The phase
+#                gate runs on it.
+#   vX.Y.Z       a release, allowed only on a commit a candidate of that
+#                version was cut from (scripts/release-guard.sh).
+# A manual dispatch is a dry run: the same build and smoke tests, nothing
+# signed, nothing published.
 on:
   push:
     tags: ["v*"]
@@ -11,27 +15,45 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   GORELEASER_VERSION: "v2.20.3"
 
 jobs:
-  goreleaser:
+  guard:
+    name: release guard
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: candidate, or a release of a candidate's commit
+        if: github.event_name == 'push'
+        run: sh scripts/release-guard.sh "$GITHUB_REF_NAME"
+
+  goreleaser:
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write # create the draft release
       id-token: write # keyless cosign signing
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - uses: sigstore/cosign-installer@v4.1.4
       - uses: anchore/sbom-action/download-syft@v0
       - name: release (draft)
         if: github.event_name == 'push'
-        uses: goreleaser/goreleaser-action@v6
+        uses: goreleaser/goreleaser-action@v7
         with:
           version: ${{ env.GORELEASER_VERSION }}
           args: release --clean
@@ -39,13 +61,29 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: dry run (publishes nothing)
         if: github.event_name != 'push'
-        uses: goreleaser/goreleaser-action@v6
+        uses: goreleaser/goreleaser-action@v7
         with:
           version: ${{ env.GORELEASER_VERSION }}
           args: release --snapshot --clean --skip=sign
       - name: check the artifacts
         run: sh scripts/check-dist.sh dist
-      - uses: actions/upload-artifact@v5
+      # The installer users run, against exactly these files, with real
+      # cosign: the signed release installs; a changed archive is refused.
+      - name: verify with install.sh
+        if: github.event_name == 'push'
+        run: |
+          set -eu
+          sh scripts/install.sh --from dist --version "$GITHUB_REF_NAME" --prefix "$RUNNER_TEMP/good"
+          "$RUNNER_TEMP/good/gaia" --version
+
+          mkdir "$RUNNER_TEMP/t1"
+          cp dist/gaia-v*-linux-amd64.tar.gz* dist/SHA256SUMS* "$RUNNER_TEMP/t1/"
+          printf 'x' >>"$RUNNER_TEMP/t1/gaia-$GITHUB_REF_NAME-linux-amd64.tar.gz"
+          if sh scripts/install.sh --from "$RUNNER_TEMP/t1" --version "$GITHUB_REF_NAME" --prefix "$RUNNER_TEMP/p1"; then
+            echo "tampered archive was installed"; exit 1
+          fi
+          test ! -e "$RUNNER_TEMP/p1/gaia"
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: |
@@ -53,11 +91,12 @@ jobs:
             dist/*.zip
             dist/*.sbom.json
             dist/*.sigstore.json
-            dist/checksums.txt
+            dist/SHA256SUMS
           if-no-files-found: error
 
   smoke:
     needs: goreleaser
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -68,20 +107,23 @@ jobs:
             arch: arm64
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist
       - name: unpack the linux binary
         run: |
           set -eu
-          archive=$(ls dist/gaia_*_linux_${{ matrix.arch }}.tar.gz)
+          archive=$(ls dist/gaia-v*-linux-${{ matrix.arch }}.tar.gz)
           mkdir -p release
-          tar -xzf "$archive" -C release gaia
+          tar -xzf "$archive" -C release --strip-components=1
+          test -f release/gaia
           echo "GAIA_RELEASE_BIN=$PWD/release/gaia" >> "$GITHUB_ENV"
       - name: the binary is static
         run: |
@@ -99,14 +141,49 @@ jobs:
       - name: release smoke tests
         run: make release-smoke
 
+  # What ci.yml leaves to the release: the whole of `make verify` and the
+  # launchd user service on macOS.
+  macos:
+    name: verify and user service (macos arm64)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: make verify
+        run: make verify
+      - name: user service, end to end
+        run: GAIA_SERVICE_E2E=1 CGO_ENABLED=0 go test -tags ts_omit_peerapiserver -count=1 -v -run '^TestServiceE2E$' ./cmd/gaia
+
   publish:
     if: github.event_name == 'push'
-    needs: smoke
+    needs: [smoke, macos]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.ref_name }}
     steps:
+      # A candidate stays a pre-release, which GitHub never serves as the
+      # latest release; a release becomes the latest.
       - name: publish the draft release
-        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          case "$TAG" in
+            *-*) gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false ;;
+            *) gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest ;;
+          esac
+      # The documented install, against the release just published.
+      - uses: sigstore/cosign-installer@v4.1.4
+      - name: verify the documented install
+        run: |
+          set -eu
+          mkdir "$RUNNER_TEMP/doc" && cd "$RUNNER_TEMP/doc"
+          curl -fsSLO "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh"
+          sh install.sh --version "$TAG" --prefix "$RUNNER_TEMP/doc/bin"
+          "$RUNNER_TEMP/doc/bin/gaia" --version | grep -F "gaia ${TAG#v} "

@@ -14,8 +14,27 @@ make build       # dist/gaia for this machine
 make build-all   # the six release targets into dist/; fails if CGO is enabled
 ```
 
-`make verify` must pass before a change is merged. CI runs it on Linux and
-macOS and cross-compiles every target on Linux.
+`make verify` must pass before a change is merged. CI runs it on Linux on
+every push, with the user service test, the cross-compile of every target,
+the vulnerability check and the licence check, in one job. macOS is checked
+by the release workflow.
+
+## Releases
+
+A release is cut in two steps, both from `main` with CI green:
+
+1. Tag a release candidate, `vX.Y.Z-rc.1`, and push the tag. The release
+   workflow builds, smoke-tests, signs and publishes it as a pre-release.
+   The phase gate runs on that candidate. A fix means a new commit and
+   `-rc.2`.
+2. When the gate passes, tag the same commit `vX.Y.Z` and push the tag.
+   The workflow refuses a release tag on a commit no candidate of that
+   version was cut from (`scripts/release-guard.sh`). The release is a
+   rebuild of the candidate's commit, not the same files: the binary
+   carries its version.
+
+Actions → release → Run workflow is a dry run: it builds and smoke-tests,
+and signs and publishes nothing.
 
 staticcheck is pinned as a Go tool in `go.mod`; `go tool staticcheck` runs
 that version with no separate install.
