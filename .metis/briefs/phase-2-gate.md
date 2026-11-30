@@ -47,15 +47,23 @@ signed in. opencode needs `-m openai/<model>`.
   left in. If it appears in an API-key check it is a finding with the
   diagnostics attached, not a reason to stop the run.
 
-## Prerequisites the run needs from the Human
+## Prerequisites, settled on 2026-11-30
 
-- P-a. `metis` (v0.0.25 or later) on both gate hosts, where a session
-  finds it (`gaia nodes clients` shows where `claude` and `opencode`
-  resolve; `metis` must be on the same PATH).
-- P-b. For G1 and G2 the caller is the laptop: `gaia` v0.0.4-rc.2 on it,
-  joined to the host as a node or otherwise able to run `gaia run`.
-  If the laptop is not set up when the run starts, G1 runs with host A as
-  the caller and says so, and G2 is PENDING (Human).
+- `metis` v0.0.25 is installed in the login user's `~/.local/bin` on both
+  gate hosts (the operating session, at the Human's request), and a
+  session on each node finds it there.
+- **The caller is gate host A.** Decided by the Human on 2026-11-30: the
+  gate runs with host A as the caller; the laptop has no Gaia daemon yet.
+  G1 runs `metis auto` on host A. G2 uses host A as the caller that goes
+  away (its `gaia run --detach` shell is closed) and host B as the second
+  machine; "the laptop closed" itself is not observed.
+
+Found while preparing, to be recorded by the run as a finding against
+feat-0001 with whatever else it sees: on both gate hosts `~/.local/bin`
+and `~/.opencode/bin` had mode 0775 (the distribution's default with a
+private group per user), so Gaia left both default directories out and
+said nothing; a session did not find `metis` until the operating session
+removed group write from `~/.local/bin`. `~/.opencode/bin` is still 0775.
 
 ## Checks
 
@@ -66,7 +74,7 @@ scenario.
 |---|---|---|
 | G0 | Versions and inventory | every `gaia` on the gate hosts reports 0.0.4-rc.2; `gaia nodes` shows both online; `gaia creds list` and `gaia profiles list` (names only) recorded; listening sockets and the files under each state directory recorded before anything else |
 | G1 | (P1) The integrated run | in the throwaway repository, `metis auto` takes one slice to reviewed with the coder on one node (Claude Code, `claude-max`) and the reviewer on the other (opencode, `chatgpt`, an `openai/` model), both launched by `gaia run --profile … --wait` with `remote: true`; the commits are on the remote; neither node's client is signed in |
-| G2 | (P1) Detached session outlives its caller | PENDING (Human) unless P-b holds: a `--detach` session started from the laptop keeps running with the laptop closed, and is listed and followed from a second machine |
+| G2 | (P1) Detached session outlives its caller | a `--detach` session started from host A keeps running after the shell that started it is gone, and is listed and followed from host B. The laptop closed: not observed |
 | G3 | (P1) Node daemon restarted, and its binary upgraded, mid-session | on host B: a session printing a numbered line each second runs through `systemctl --user restart gaia`, and through an install of rc.1 followed by rc.2 with a restart each; no line is lost or repeated, and the caller gets the session's real exit code |
 | G4 | (P1) Host killed mid-session | `systemctl --user kill -s KILL gaia` on host A while a session runs on host B: the session runs on, and its result is recorded once the host is back |
 | G5 | (P1) `gaia attach` from two machines | two attachments to one interactive session show the same screen; detaching one leaves the other |
