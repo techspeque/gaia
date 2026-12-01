@@ -663,6 +663,15 @@ func (s *Server) applyState(ctx context.Context, row store.Session, ns core.Node
 	}
 	if err == nil {
 		s.log.Info("session state", "id", id.String(), "from", string(row.State), "to", string(ns.State))
+		return nil
+	}
+	if errors.Is(err, core.NewError(core.CodeConflict, "")) {
+		// row was read before another write moved the session: the start
+		// recording the node's answer and the node's own report of the same
+		// move race. Already in the reported state, it is the same report.
+		if cur, gerr := s.st.GetSession(ctx, id); gerr == nil && cur.State == ns.State {
+			return nil
+		}
 	}
 	return err
 }

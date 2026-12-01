@@ -235,6 +235,45 @@ func wantInvalid(t *testing.T, err error) {
 	}
 }
 
+// withoutIdentity gives git, for the rest of the test, a configuration
+// with no user.name or user.email that refuses to guess one
+// (user.useConfigOnly), and no identity in the environment.
+func withoutIdentity(t *testing.T) {
+	t.Helper()
+	cfg := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(cfg, []byte("[init]\n\tdefaultBranch = main\n[user]\n\tuseConfigOnly = true\n[protocol \"file\"]\n\tallow = always\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"} {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
+}
+
+// A checkout where git has no identity is refused before the session
+// starts, saying what to set, and is left as it was; Gaia sets none.
+func TestPrepareRefusesNoIdentity(t *testing.T) {
+	f := newFixture(t)
+	c := f.prepared(t, "main")
+	before := snapshot(t, c.Dir())
+	commitFile(t, f.caller, "more", "two\n")
+	gitT(t, f.caller, "push", "--quiet", "origin", "main")
+
+	withoutIdentity(t)
+	_, err := c.Prepare(context.Background(), "main")
+	wantSync(t, err, StageBefore, ReasonNoIdentity)
+	if !strings.Contains(err.Error(), "user.name") || !strings.Contains(err.Error(), "user.email") {
+		t.Errorf("error does not say what to set: %v", err)
+	}
+	if after := snapshot(t, c.Dir()); after != before {
+		t.Errorf("checkout changed:\nbefore %s\nafter  %s", before, after)
+	}
+	if out, _ := exec.Command("git", "-C", c.Dir(), "config", "--get", "user.email").CombinedOutput(); len(out) != 0 {
+		t.Errorf("an identity was set in the checkout: %q", out)
+	}
+}
+
 // --- naming and validation -------------------------------------------------
 
 func TestDirNameIsOneSafeComponent(t *testing.T) {

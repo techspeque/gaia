@@ -70,6 +70,7 @@ func TestRenderSystemd(t *testing.T) {
 		`Environment="XDG_RUNTIME_DIR=/run/user/501"` + "\n",
 		"UnsetEnvironment=TMPDIR\n",
 		"Description=Gaia host\n",
+		"KillMode=process\n",
 		"WantedBy=default.target\n",
 	} {
 		if !strings.Contains(got, want) {
@@ -116,7 +117,8 @@ func TestRenderLaunchd(t *testing.T) {
 		t.Errorf("ProgramArguments = %q, want %q", doc.Dict.Inner, s.Args)
 	}
 	for _, want := range []string{"<string>" + LaunchdLabel + "</string>", "<key>XDG_RUNTIME_DIR</key>",
-		"/Users/a/Library/Logs/gaia/gaia.log", "<key>RunAtLoad</key>"} {
+		"/Users/a/Library/Logs/gaia/gaia.log", "<key>RunAtLoad</key>",
+		"<key>AbandonProcessGroup</key>\n\t<true/>"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("plist lacks %q", want)
 		}
@@ -297,6 +299,41 @@ func TestInstallChangedRestarts(t *testing.T) {
 				t.Errorf("unit not rewritten:\n%s", b)
 			}
 		})
+	}
+}
+
+// A unit an earlier Gaia wrote, without KillMode=process, is rewritten by
+// the next install, reloaded before the restart, so the restart that
+// applies it already leaves the sessions running.
+func TestInstallUpgradesUnitWithoutKillMode(t *testing.T) {
+	f := newFake()
+	p := platform(t, "linux", f)
+	path, _ := UnitPath(p)
+	cur, err := Render(p, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := strings.Replace(string(cur), "KillMode=process\n", "", 1)
+	if old == string(cur) {
+		t.Fatal("the rendered unit has no KillMode=process line")
+	}
+	if err := writeAtomic(path, []byte(old)); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Install(context.Background(), p, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Written {
+		t.Error("the older unit was not rewritten")
+	}
+	b, _ := os.ReadFile(path)
+	if !strings.Contains(string(b), "KillMode=process\n") {
+		t.Errorf("unit after install:\n%s", b)
+	}
+	want := []string{"systemctl --user daemon-reload", "systemctl --user restart gaia.service"}
+	if !slices.Equal(f.mutating(), want) {
+		t.Errorf("commands = %q, want %q (reload before restart)", f.mutating(), want)
 	}
 }
 

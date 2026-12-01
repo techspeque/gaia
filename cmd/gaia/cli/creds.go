@@ -197,6 +197,18 @@ func parseExpires(v string) (*time.Time, error) {
 // input is a terminal (twice, compared, when confirm is set), else all of
 // standard input with trailing line ends removed.
 func readSecret(env Env, prompt string, confirm bool) (core.Secret, error) {
+	return readInput(env, prompt, confirm, false)
+}
+
+// readPassphrase is readSecret for a passphrase, which is one line: from
+// standard input, a final line end is dropped and any other line break
+// refuses the input, so two passphrases piped at once are never taken as
+// one.
+func readPassphrase(env Env, prompt string, confirm bool) (core.Secret, error) {
+	return readInput(env, prompt, confirm, true)
+}
+
+func readInput(env Env, prompt string, confirm, oneLine bool) (core.Secret, error) {
 	if pr, ok := env.Term.(PasswordReader); ok {
 		v, err := promptSecret(env, pr, prompt)
 		if err != nil {
@@ -224,7 +236,16 @@ func readSecret(env Env, prompt string, confirm bool) (core.Secret, error) {
 		clear(b)
 		return core.Secret{}, fmt.Errorf("standard input holds more than %d KiB; a secret is shorter", maxSecret>>10)
 	}
-	v := strings.TrimRight(string(b), "\r\n")
+	var v string
+	if oneLine {
+		v = strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
+		if strings.ContainsAny(v, "\r\n") {
+			clear(b)
+			return core.Secret{}, errors.New("standard input holds more than one line; a passphrase is one line, and nothing was changed")
+		}
+	} else {
+		v = strings.TrimRight(string(b), "\r\n")
+	}
 	clear(b)
 	if v == "" {
 		return core.Secret{}, errors.New("standard input is empty: " + pipeHint)
@@ -542,7 +563,7 @@ func Unlock(args []string, env Env) int {
 			fmt.Fprintln(env.Stderr, "gaia: the credential store is locked: run gaia unlock first, then gaia unlock --set-passphrase")
 			return 1
 		}
-		pass, err := readSecret(env, "New passphrase: ", true)
+		pass, err := readPassphrase(env, "New passphrase: ", true)
 		if err != nil {
 			fmt.Fprintln(env.Stderr, "gaia: "+cmd+": "+err.Error())
 			return 1
@@ -568,7 +589,7 @@ func Unlock(args []string, env Env) int {
 		fmt.Fprintln(env.Stdout, "the credential store is already unlocked")
 		return 0
 	}
-	pass, err := readSecret(env, "Passphrase: ", false)
+	pass, err := readPassphrase(env, "Passphrase: ", false)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "gaia: "+cmd+": "+err.Error())
 		return 1

@@ -260,7 +260,12 @@ agents:
 
 With API keys: the keys stay on the host. Each agent gets a base URL on
 its node's 127.0.0.1 forwarder and a session token, and the host's proxy
-swaps the token for the key. `gaia usage` shows each request's tokens.
+swaps the token for the key. `gaia usage` shows each request's tokens,
+read from plain and streamed (`text/event-stream`) responses. A request
+over an upgraded connection (HTTP 101, such as a WebSocket) is passed
+through but not read: it is counted with unknown tokens. opencode's
+OpenAI API-key requests showed as such at the Phase 2 gate; the cause is
+not yet confirmed.
 
 ```sh
 printf '%s' "$ANTHROPIC_API_KEY" | gaia creds add anthropic-key --kind api_key --provider anthropic
@@ -311,7 +316,10 @@ agents:
   them. Gaia never writes to `.metis/`.
 - **On each node** the agent CLI must be installed, and `metis` and `git`
   must be on `PATH` (see [The session's PATH](#the-sessions-path) for a
-  node run as a service). The agent needs no sign-in there: with `--profile` the
+  node run as a service). git needs an identity to commit with: set
+  `user.name` and `user.email` (`git config --global …`) as the node's
+  user. Gaia sets none; a start on a node without one exits 93 with
+  reason `no_identity`, saying so, before the agent runs. The agent needs no sign-in there: with `--profile` the
   session gets the lent credential and its own private configuration
   directory, and none of the node's own logins, provider variables or
   client settings. The node user needs push access to the repository.
@@ -389,6 +397,8 @@ With a passphrase the store starts locked at every host restart until
 cannot be added, rotated, removed or lent to a session; `gaia nodes`,
 `gaia ls` and `gaia creds list` keep working. The passphrase is read from
 a prompt without echo, or from standard input, and is never stored.
+From standard input it is one line: a final line end is dropped, and
+input with another line break is refused, changing nothing.
 Running `gaia unlock --set-passphrase` again changes it. `gaia service
 install host` takes `--key-file`, and the unit it writes names at most the
 key file's path, never a key or a passphrase.
@@ -417,6 +427,14 @@ gaia profiles remove claude-max
   default (`gaia host --credential-wait DURATION`), then exits 92. A loan
   ends when its session ends; `gaia stop` on a lost session ends its loan.
   Loans are kept across host restarts.
+- **Where a lent login lives.** opencode's ChatGPT login is imported into
+  a private directory (0700) for the one session and removed after it. On
+  Linux that directory is in the user's runtime directory, which is in
+  memory: `$XDG_RUNTIME_DIR`, or `/run/user/<uid>` when the variable is
+  unset (a service installed from a shell without it), provided it is
+  yours and closed to others. Where there is none (macOS, or a Linux
+  machine without `/run/user/<uid>`), it is in the session's directory
+  under the node's state directory, on disk, for the session's life.
 - **The agent must be the surface's client.** `ARGV[0]`'s base name must
   be `claude` for `claude-code` and `opencode` for `opencode`, else
   `gaia run` exits 92. So does an unknown profile, a locked store and a
@@ -458,6 +476,13 @@ gaia service uninstall
 - Installing twice changes nothing and says so; installing with other flags
   rewrites the unit and restarts the service. Gaia marks every unit it
   writes and refuses to overwrite or remove one it did not write.
+- Running sessions outlive a stop, restart or upgrade of the service: the
+  unit stops only the daemon (`KillMode=process`; on macOS
+  `AbandonProcessGroup`), and the next daemon reattaches to them. A unit
+  written by an earlier Gaia (v0.0.4-rc.2 or older) stops every session with the daemon:
+  after upgrading, run `gaia service install` once more with the same
+  flags. It rewrites the unit and restarts the daemon under the new one,
+  and the sessions running then survive that restart.
 - `gaia service uninstall` stops the service and removes the unit. The state
   directory stays.
 - On Linux, a user service stops at logout and does not start at boot
@@ -482,7 +507,10 @@ every session's PATH in this order:
    profile);
 3. **default:** `~/.local/bin` (claude) and `~/.opencode/bin` (opencode),
    each only when it exists, is owned by you and is not writable by group
-   or others; one that fails is left out.
+   or others; one that fails is left out, and said so: one warning in the
+   daemon's log at start and each time that changes, a row in `gaia
+   nodes clients` (`skipped` in its JSON), and a line in the error of a
+   start whose agent is then not found.
 
 So a directory you name wins over a system one, and a default never does.
 A directory already earlier in the list is not repeated.

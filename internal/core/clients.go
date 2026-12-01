@@ -38,10 +38,19 @@ type NodeClient struct {
 	Searched []string `json:"searched"`
 }
 
+// SkippedDir is a default directory (FoundDefault) that exists but is
+// left out of every session's PATH, and why: its owner or its mode.
+type SkippedDir struct {
+	Dir    string `json:"dir"`
+	Reason string `json:"reason"`
+}
+
 // NodeClientsResponse is the node API's answer on NodeClientsPath, one
-// entry per surface, in Surfaces order.
+// entry per surface, in Surfaces order, and the default directories left
+// out of the session's PATH.
 type NodeClientsResponse struct {
 	Clients []NodeClient `json:"clients"`
+	Skipped []SkippedDir `json:"skipped"`
 }
 
 // The states of a node's row in ListNodeClientsResponse.
@@ -63,6 +72,9 @@ type NodeClients struct {
 	Reason string `json:"reason"`
 	// Clients is the node's answer; empty when unavailable.
 	Clients []NodeClient `json:"clients"`
+	// Skipped is the node's default directories left out of the
+	// session's PATH; empty when none is, or the node is unavailable.
+	Skipped []SkippedDir `json:"skipped"`
 }
 
 // ListNodeClientsResponse is the body of a GET on ClientsPath: every

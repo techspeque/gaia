@@ -43,6 +43,9 @@ func (c *Checkout) Prepare(ctx context.Context, branch string) (Prepared, error)
 	if err := c.checkCheckout(ctx, StageBefore); err != nil {
 		return Prepared{}, err
 	}
+	if err := c.checkIdentity(ctx, branch); err != nil {
+		return Prepared{}, err
+	}
 	if err := c.checkClean(ctx, branch); err != nil {
 		return Prepared{}, err
 	}
@@ -242,6 +245,26 @@ func (c *Checkout) checkCheckout(ctx context.Context, stage Stage) error {
 	}
 	if r.exit != 0 || strings.TrimSpace(r.stdout) != c.url {
 		return syncErr(stage, ReasonWrongRemote, "", "checkout's origin is not the requested URL")
+	}
+	return nil
+}
+
+// checkIdentity refuses a checkout in which git has no identity to commit
+// with, before the session starts: without one the agent's first commit
+// fails and its work is left staged, which makes every later start a dirty
+// refusal. `git var` makes the same strict check a commit makes. Gaia never
+// sets an identity itself.
+func (c *Checkout) checkIdentity(ctx context.Context, branch string) error {
+	for _, v := range []string{"GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"} {
+		r, err := git(ctx, c.dir, "var", v)
+		if err != nil {
+			return err
+		}
+		if r.exit != 0 {
+			return syncErr(StageBefore, ReasonNoIdentity, branch,
+				"git has no identity to commit with on this node: set user.name and user.email "+
+					"(git config --global user.name ...; git config --global user.email ...) as the node's user, then start again")
+		}
 	}
 	return nil
 }

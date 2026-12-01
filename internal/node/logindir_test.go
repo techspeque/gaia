@@ -5,6 +5,9 @@ package node
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/techspeque/gaia/internal/core"
@@ -33,6 +36,84 @@ func TestLoginRoot(t *testing.T) {
 		if got := loginRoot(c.goos, c.runtimeDir, c.node); got != c.want {
 			t.Errorf("loginRoot(%s, %q, %q) = %q, want %q", c.goos, c.runtimeDir, c.node, got, c.want)
 		}
+	}
+}
+
+// With XDG_RUNTIME_DIR unset (a service installed from a shell without
+// it), Linux finds the user's /run/user/<uid> when it is the user's own
+// and closed to others; one open to the group, another user's, a file or
+// a missing one is not used, and nothing is looked up off Linux.
+func TestRuntimeDirFallback(t *testing.T) {
+	uid := os.Getuid()
+	root := t.TempDir()
+	mine := mkdirMode(t, filepath.Join(root, strconv.Itoa(uid)), 0o700)
+	if got := runtimeDir("linux", "", root, uid); got != mine {
+		t.Errorf("unset, private %s: %q", mine, got)
+	}
+	xdg := t.TempDir()
+	if got := runtimeDir("linux", xdg, root, uid); got != xdg {
+		t.Errorf("set to a directory: %q, want the variable's", got)
+	}
+	// Set but unusable: a missing directory, a file, a relative path. The
+	// private /run/user/<uid> is used instead.
+	xdgFile := filepath.Join(xdg, "file")
+	if err := os.WriteFile(xdgFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{filepath.Join(xdg, "missing"), xdgFile, "relative/run"} {
+		if got := runtimeDir("linux", bad, root, uid); got != mine {
+			t.Errorf("set to unusable %q: %q, want %s", bad, got, mine)
+		}
+		if got := runtimeDir("darwin", bad, root, uid); got != "" {
+			t.Errorf("darwin, set to unusable %q: %q", bad, got)
+		}
+	}
+	if got := runtimeDir("darwin", "", root, uid); got != "" {
+		t.Errorf("darwin: %q", got)
+	}
+	if got := runtimeDir("linux", "", root, uid+1); got != "" {
+		t.Errorf("another uid's (missing) directory: %q", got)
+	}
+	mkdirMode(t, mine, 0o750)
+	if got := runtimeDir("linux", "", root, uid); got != "" {
+		t.Errorf("open to the group: %q", got)
+	}
+	if uid != 0 {
+		// Owned by uid, looked up as another: not that user's own.
+		other := mkdirMode(t, filepath.Join(root, strconv.Itoa(uid+1)), 0o700)
+		if got := runtimeDir("linux", "", root, uid+1); got != "" {
+			t.Errorf("owned by another user: %q (%s)", got, other)
+		}
+	}
+	file := filepath.Join(t.TempDir(), strconv.Itoa(uid))
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := runtimeDir("linux", "", filepath.Dir(file), uid); got != "" {
+		t.Errorf("a file: %q", got)
+	}
+
+	// A Linux manager uses it: the login directories go there, not on disk
+	// in the state directory.
+	if runtime.GOOS != "linux" {
+		return
+	}
+	mkdirMode(t, mine, 0o700)
+	old := runUserRoot
+	runUserRoot = root
+	t.Cleanup(func() { runUserRoot = old })
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	m := openManager(t, baseConfig(newRoot(t), nil))
+	id := newID(t)
+	if got := m.LoginDir(id); !strings.HasPrefix(got, mine+string(filepath.Separator)) {
+		t.Errorf("LoginDir %q, want under %s", got, mine)
+	}
+
+	// With the variable naming a missing directory, the same: not on disk.
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(t.TempDir(), "missing"))
+	m = openManager(t, baseConfig(newRoot(t), nil))
+	if got := m.LoginDir(id); !strings.HasPrefix(got, mine+string(filepath.Separator)) {
+		t.Errorf("XDG_RUNTIME_DIR missing: LoginDir %q, want under %s", got, mine)
 	}
 }
 

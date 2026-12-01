@@ -103,7 +103,8 @@ type ManagerConfig struct {
 	// Name is the node's name. It names the node's directory of private
 	// login directories under the user runtime directory (LoginDir).
 	Name string
-	// RuntimeDir is the user runtime directory; "" takes XDG_RUNTIME_DIR.
+	// RuntimeDir is the user runtime directory; "" takes XDG_RUNTIME_DIR,
+	// or on Linux /run/user/<uid> when that is unset (runtimeDir).
 	RuntimeDir string
 	// Returner takes the login a session's client holds at the session's
 	// end (StartSpec.Login). Nil: the Reporter, when it is a LoginReturner;
@@ -374,7 +375,7 @@ func OpenManager(ctx context.Context, cfg ManagerConfig) (*Manager, error) {
 	}
 	rd := cfg.RuntimeDir
 	if rd == "" {
-		rd = os.Getenv("XDG_RUNTIME_DIR")
+		rd = runtimeDir(runtime.GOOS, os.Getenv("XDG_RUNTIME_DIR"), runUserRoot, os.Getuid())
 	}
 	m.loginRoot = loginRoot(runtime.GOOS, rd, cfg.Name)
 	if err := m.load(); err != nil {

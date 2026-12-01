@@ -227,6 +227,12 @@ func runHost(args []string, stderr io.Writer, goos string) int {
 		defer fwd.Close()
 		defer mgr.Close()
 		local.SessionPath = sp
+		if sp != nil {
+			// One line now if a default directory is left out, and one
+			// each time that changes.
+			sp.Log = log
+			sp.Skipped()
+		}
 		router.local = local
 		go mgr.Run(ctx)
 	}

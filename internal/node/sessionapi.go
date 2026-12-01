@@ -88,10 +88,17 @@ func (l *LocalSessions) StartSession(ctx context.Context, r core.NodeStartReques
 	if err := r.Validate(); err != nil {
 		return core.NodeSession{}, err
 	}
-	env, _, err := l.sessionEnv()
+	env, parts, err := l.sessionEnv()
 	if err != nil {
 		return core.NodeSession{}, err
 	}
+	info, err := l.start(ctx, r, env)
+	// A program not on the PATH may be in a default directory left out.
+	return info, withSkipped(err, parts.skipped)
+}
+
+// start is StartSession in the environment env.
+func (l *LocalSessions) start(ctx context.Context, r core.NodeStartRequest, env []string) (core.NodeSession, error) {
 	spec := StartSpec{
 		ID: r.ID, Mode: r.Mode, Argv: r.Argv, WorkDir: l.WorkDir, Env: env,
 		Repo: r.Repo, Branch: r.Branch,

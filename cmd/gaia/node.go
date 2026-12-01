@@ -205,6 +205,12 @@ func nodeDaemon(cfg nodeConfig, log *slog.Logger) int {
 	defer fwd.Close()
 	defer mgr.Close()
 	local.SessionPath = cfg.sessionPath
+	if cfg.sessionPath != nil {
+		// One line now if a default directory is left out, and one each
+		// time that changes.
+		cfg.sessionPath.Log = log
+		cfg.sessionPath.Skipped()
+	}
 	go mgr.Run(ctx)
 
 	served := make(chan error, 1)

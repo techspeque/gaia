@@ -2,8 +2,8 @@
 
 What `gaia run … --wait` promises to a caller that treats it as a local agent
 process. Metis is the first such caller: the line goes in
-`agents.<slug>.launch` (ADR-0009). Status: **draft until Phase 1's gate
-passes**, then changed only with a major version (ADR-0001 rule 6).
+`agents.<slug>.launch` (ADR-0009). Status: v1, changed only with a major
+version (ADR-0001 rule 6).
 
 The exit-code table below is read by a test in `internal/core`; the code and
 this document cannot disagree.
@@ -59,7 +59,7 @@ Codes 90 to 99 are Gaia's own. No agent CLI Metis supports uses them.
 | 90 | `no_daemon` | No Gaia daemon answers on this machine's local socket | no |
 | 91 | `node_unavailable` | The node is unknown or offline | no |
 | 92 | `profile_rejected` | The profile is unknown; a credential of its pool is removed or cannot be read; the host's credential store is locked; no credential of the pool came free within the wait; `ARGV[0]` is not the client of the profile's surface; or the profile's surface takes no API key of its pool's provider | no |
-| 93 | `sync_before_failed` | The caller's branch is ahead of the remote, or the node's checkout is dirty or cannot fast-forward | no |
+| 93 | `sync_before_failed` | The caller's branch is ahead of the remote, or the node's checkout is dirty, cannot fast-forward, or has no git identity to commit with | no |
 | 94 | `sync_after_failed` | The agent finished but the node could not push its commits; they are in the node's checkout | yes |
 | 95 | `session_lost` | The node or the session's supervisor became unreachable and the outcome is unknown | unknown |
 | 96 | `version_mismatch` | CLI, host and node versions are incompatible, or `--profile` names a node too old to be given a credential (API v1), or, for a profile of API keys, too old to serve one through its forwarder (API v2) | no |

@@ -303,3 +303,31 @@ plus `/v1` as the `baseURL` in `OPENCODE_CONFIG_CONTENT`, the token in
 start is refused (exit 92). The checks above are kept as
 `internal/node/apikey_confirm_test.go`, skipped when a client is not on
 `PATH`.
+
+## Observed on Linux, with real credentials
+
+Observed on 2026-11-30 at the Phase 2 gate, with Claude Code 2.1.332 and
+opencode 2.4.3 on two Ubuntu 26.04 (amd64) machines, each running Gaia
+0.0.4-rc.2 as a systemd user service. Credentials were real (a Claude
+subscription token, a ChatGPT login exported from opencode, an Anthropic
+and an OpenAI API key), except where a planted fake is named. Neither
+client was signed in on either machine.
+
+| Case | What ran | Observed |
+|---|---|---|
+| Claude subscription | `claude -p … --model haiku` (and `sonnet`, as a Metis coder) with a profile lending the token | the prompt completed; a Metis coder session wrote, verified and committed a slice |
+| No profile | `claude -p …` | `Not logged in · Please run /login`, exit 1 |
+| Planted local login | a fake `claudeAiOauth` login in `~/.claude/.credentials.json`, then `claude -p …` with the profile, then without | with the profile the prompt completed (the lent token won); without it `Failed to authenticate: OAuth session expired and could not be refreshed`, exit 1. The fake was removed |
+| Anthropic API key | `claude -p … --model haiku` with an API-key profile | the prompt completed. The client's environment held `ANTHROPIC_AUTH_TOKEN` (a Gaia session token, not the key), `ANTHROPIC_BASE_URL` (the node's 127.0.0.1 forwarder) and `CLAUDE_CONFIG_DIR`; no key-shaped string in its environment or arguments. Through the proxy: one `HEAD /api/hello`, refused 401 by the proxy, then `POST /v1/messages`, 200; `gaia usage` counted the tokens |
+| ChatGPT login | `opencode run -m openai/gpt-5.6-luna …` with the profile (and as a Metis reviewer) | the prompt completed; a second session on the same login waited ("no credential of profile chatgpt's pool (chatgpt-sub) is free; waiting up to 10m0s for one") and started when the first ended, with no new sign-in |
+| No profile | `opencode run -m openai/gpt-5.4-mini …` | `Error: Model unavailable: openai/gpt-5.4-mini`, exit 1 |
+| OpenAI API key | `opencode run -m openai/gpt-5.4-mini …` with an API-key profile | the prompt completed. The client's environment held `OPENAI_API_KEY` (a Gaia session token), `OPENCODE_CONFIG_CONTENT` and `XDG_DATA_HOME`; a child opencode process also had `OPENCODE_PASSWORD`, set by opencode itself. The host logged the model request as `GET /proxy/openai/v1/responses`; `gaia usage` showed these requests with no token counts (`unknown_requests`) |
+
+Where the lent ChatGPT login lived: the service units on these machines
+were installed from shells without `XDG_RUNTIME_DIR`, so the unit unsets
+it and the node made each session's private login directory under
+`<session dir>/login` in the state directory, on disk, not under
+`/run/user/<uid>`. It was removed when each session ended.
+
+Not observed: a ChatGPT login being refreshed in place during a long
+session; an interactive `claude` or `opencode` under a profile.
