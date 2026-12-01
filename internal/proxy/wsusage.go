@@ -3,8 +3,10 @@ package proxy
 import (
 	"bytes"
 	"compress/flate"
+	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -446,6 +448,105 @@ func (c *wsCapture) finish() {
 		c.recorded++
 	}
 	c.msg, c.out, c.window = nil, nil, nil
+}
+
+// Bounds of the events of one WebSocket waiting for the store (f-052, the
+// Human's option (c)).
+const (
+	// wsQueue is the most events waiting before folding starts: past it, an
+	// event is added into the last waiting event of the same model.
+	wsQueue = 64
+	// wsQueueMax is the most waiting events in all: past wsQueue, an event
+	// of a model with none waiting still takes a place of its own up to
+	// here. Past this, it is recorded with no model and unknown counts,
+	// folded into the one such waiting event (which may take one place
+	// more), so at most wsQueueMax+1 events wait, plus one being recorded.
+	wsQueueMax = 2 * wsQueue
+)
+
+// wsRecorder records the events of one WebSocket from one worker, in
+// order, so a store that lags holds one call of the connection's at a
+// time and a bounded queue of the rest. add never waits on the store: the
+// bytes are never delayed. When the queue is full, an event is folded into
+// the last waiting event of its model (and of its known or unknown
+// counts): token totals stay exact and the request count is low for that
+// stretch. Folding is logged at WARN once when it starts, and at INFO when
+// the queue has drained.
+type wsRecorder struct {
+	rec     UsageRecorder
+	ctx     context.Context
+	log     *slog.Logger
+	session core.SessionID
+
+	mu      sync.Mutex
+	queue   []UsageEvent
+	running bool // the worker is running
+	folding bool // events have been folded since the queue was last empty
+	peak    int  // the most events waiting at once, for tests
+}
+
+// add queues e for the worker, starting it when it is not running.
+func (w *wsRecorder) add(e UsageEvent) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	switch {
+	case len(w.queue) < wsQueue:
+		w.queue = append(w.queue, e)
+	default:
+		if !w.folding {
+			w.folding = true
+			w.log.Warn("usage store behind: request counts are low for this connection while token totals stay exact",
+				"session", w.session.String(), "waiting", len(w.queue))
+		}
+		if !w.fold(e) {
+			if len(w.queue) >= wsQueueMax {
+				e.Model, e.TokensIn, e.TokensOut = "", nil, nil
+			}
+			if len(w.queue) < wsQueueMax || !w.fold(e) {
+				w.queue = append(w.queue, e)
+			}
+		}
+	}
+	w.peak = max(w.peak, len(w.queue))
+	if !w.running {
+		w.running = true
+		go w.run()
+	}
+}
+
+// fold adds e into the last waiting event of the same model whose counts
+// are known or unknown alike, and reports whether there was one.
+func (w *wsRecorder) fold(e UsageEvent) bool {
+	for i := len(w.queue) - 1; i >= 0; i-- {
+		q := &w.queue[i]
+		if q.Model != e.Model || (q.TokensIn == nil) != (e.TokensIn == nil) || (q.TokensOut == nil) != (e.TokensOut == nil) {
+			continue
+		}
+		q.TokensIn, q.TokensOut, q.At = sum(q.TokensIn, e.TokensIn), sum(q.TokensOut, e.TokensOut), e.At
+		return true
+	}
+	return false
+}
+
+// run records the waiting events one at a time until none is left.
+func (w *wsRecorder) run() {
+	for {
+		w.mu.Lock()
+		if len(w.queue) == 0 {
+			w.running = false
+			if w.folding {
+				w.folding = false
+				w.log.Info("usage store caught up with this connection", "session", w.session.String())
+			}
+			w.mu.Unlock()
+			return
+		}
+		e := w.queue[0]
+		w.queue[0] = UsageEvent{}
+		w.queue = w.queue[1:]
+		w.mu.Unlock()
+		w.rec.RecordUsage(w.ctx, e)
+	}
 }
 
 // wsBody is the upstream connection of an upgraded response as the

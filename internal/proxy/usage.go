@@ -40,8 +40,9 @@ type UsageEvent struct {
 
 // UsageRecorder takes the usage event of each upstream response. It is
 // called once per response, after the body is closed, and must not block
-// for long; for a response read from a WebSocket, as it ends, from a
-// goroutine of its own, so calls may be concurrent.
+// for long; for responses read from a WebSocket, as they end, from the
+// connection's recording worker, so calls may be concurrent across
+// connections.
 type UsageRecorder interface {
 	RecordUsage(ctx context.Context, e UsageEvent)
 }
@@ -66,11 +67,16 @@ func (p *Proxy) captureUsage(rt *route) func(*http.Response) error {
 		if rwc, ok := res.Body.(io.ReadWriteCloser); ok && isWebSocket(res) && rt.Provider.Usage == core.UsageOpenAI {
 			// A WebSocket: its server-to-client messages are read from a
 			// copy as they pass, one event per response (wsusage.go).
+			w := &wsRecorder{rec: p.usage, ctx: ctx, log: p.log, session: g.Session}
 			emit := func(r wsResult) {
 				e := ev
 				e.Model, e.TokensIn, e.TokensOut, e.At = r.model, r.in, r.out, p.now().UTC()
-				// Not on the copy's path: the bytes read wait for no store.
-				go p.usage.RecordUsage(ctx, e)
+				// Queued for the connection's one recording worker: the
+				// bytes read wait for no store (wsRecorder).
+				w.add(e)
+			}
+			if p.wsRecording != nil {
+				p.wsRecording(w)
 			}
 			res.Body = &wsBody{rwc: rwc, c: newWSCapture(rt.Provider.Usage, res.Header, emit), end: p.wsCaptured}
 			return nil

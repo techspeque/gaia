@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"compress/flate"
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -161,6 +163,9 @@ type wsExchange struct {
 	resHeader   http.Header // the 101 as the client got it
 	events      []UsageEvent
 	peak        int
+	rec         *usageLog     // the store
+	recorder    *wsRecorder   // the connection's recorder
+	log         *bytes.Buffer // the proxy's log
 }
 
 // wsCase is one connection: the 101's extension answer, the bytes each
@@ -171,7 +176,10 @@ type wsCase struct {
 	server []byte
 	client []byte
 	chunk  int // the upstream writes its bytes in chunks of this size; 0: at once
-	events int
+	events int // < 0: not waited for nor counted; the caller reads x.rec
+	// hold, when set, holds every store call until the client has read
+	// the connection to its end; wsThrough then closes it.
+	hold chan struct{}
 }
 
 // wsThrough sends one WebSocket connection through a capturing proxy on
@@ -219,11 +227,13 @@ func wsThrough(t *testing.T, c wsCase) wsExchange {
 			b = b[n:]
 		}
 	})
-	rec := &usageLog{}
+	rec := &usageLog{hold: c.hold}
 	h, log := serveWith(t, up, fakeAuth{provider: "openai"}, rec, provider("openai"))
 	reportLegs(t, up, log)
+	x.rec, x.log = rec, log
 	finished := make(chan int, 1)
 	h.wsCaptured = func(c *wsCapture) { finished <- c.peak }
+	h.wsRecording = func(w *wsRecorder) { x.recorder = w }
 	front := newFront(t, up, h)
 	defer front.Close()
 
@@ -262,6 +272,14 @@ func wsThrough(t *testing.T, c wsCase) wsExchange {
 	case <-time.After(3 * time.Second):
 		t.Error("the WebSocket capture never finished")
 		x.peak = -1
+	}
+	if c.hold != nil {
+		close(c.hold)
+	}
+	if c.events < 0 {
+		mu.Lock()
+		defer mu.Unlock()
+		return x
 	}
 	x.events = rec.wait(t, c.events)
 	time.Sleep(20 * time.Millisecond) // a late event would show here
@@ -472,6 +490,131 @@ func TestWSUsageBoundedMemory(t *testing.T) {
 			}
 			checkEvents(t, x.events, wsFirst, wsSecond)
 		})
+	}
+}
+
+// idle waits until the recorder's worker has stopped with nothing waiting.
+func (w *wsRecorder) idle(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		w.mu.Lock()
+		done := !w.running && len(w.queue) == 0
+		w.mu.Unlock()
+		if done {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the recorder never drained")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestWSUsageSlowStore (f-052): a store held while one connection carries
+// 4096 completed responses. The client gets every byte, unchanged, while
+// the store is still held; one store call is under way at a time and at
+// most wsQueueMax+1 events wait, whatever the number of responses. After
+// release the token totals are those of all 4096 responses, a WARN is
+// logged once and an INFO once the store has caught up.
+func TestWSUsageSlowStore(t *testing.T) {
+	first := readLines(t, "openai-responses-ws-server.jsonl")[:7]
+	const n = 4096
+	var msgs [][]byte
+	for range n {
+		msgs = append(msgs, first...)
+	}
+	srv := (&wsEnc{}).messages(t, msgs)
+	x := wsThrough(t, wsCase{server: srv, client: []byte("invented client bytes"), chunk: 4096, events: -1, hold: make(chan struct{})})
+	if !bytes.Equal(x.clientGot, srv) {
+		t.Fatalf("the client got %d bytes, the upstream sent %d; they differ", len(x.clientGot), len(srv))
+	}
+	if x.peak <= 0 || x.peak > wsMaxHeld {
+		t.Errorf("the capture held %d bytes at most, bound %d", x.peak, wsMaxHeld)
+	}
+	if x.recorder == nil {
+		t.Fatal("no recorder for the connection")
+	}
+	x.recorder.idle(t)
+	if _, most := x.rec.calls(); most != 1 {
+		t.Errorf("%d store calls under way at once, want 1", most)
+	}
+	x.recorder.mu.Lock()
+	peak := x.recorder.peak
+	x.recorder.mu.Unlock()
+	if peak > wsQueueMax+1 {
+		t.Errorf("%d events waited at once, bound %d", peak, wsQueueMax+1)
+	}
+	evs := x.rec.all()
+	if len(evs) < wsQueue || len(evs) > wsQueueMax+2 {
+		t.Errorf("%d events recorded, want between %d and %d", len(evs), wsQueue, wsQueueMax+2)
+	}
+	var in, out int64
+	for _, e := range evs {
+		if e.Model != wsFirst.model || e.TokensIn == nil || e.TokensOut == nil {
+			t.Fatalf("unexpected event: model %q in %s out %s", e.Model, fmtCount(e.TokensIn), fmtCount(e.TokensOut))
+		}
+		in, out = in+*e.TokensIn, out+*e.TokensOut
+	}
+	if in != n*wsFirst.in || out != n*wsFirst.out {
+		t.Errorf("token totals in %d out %d, want %d and %d", in, out, n*wsFirst.in, n*wsFirst.out)
+	}
+	log := x.log.String()
+	if got := strings.Count(log, `"level":"WARN"`); got != 1 || !strings.Contains(log, "usage store behind") {
+		t.Errorf("%d WARN lines, want one that the usage store is behind:\n%s", got, log)
+	}
+	if !strings.Contains(log, "usage store caught up") || !strings.Contains(log, testSession.String()) {
+		t.Errorf("no line naming the session that the store caught up:\n%s", log)
+	}
+	noSecret(t, "proxy log", x.log.Bytes())
+}
+
+// TestWSRecorderModels (f-052): past the queue, a model with no event
+// waiting still takes a place of its own up to wsQueueMax; past that, the
+// rest are one event with no model and unknown counts. Nothing waits past
+// wsQueueMax+1 and every response is in some recorded event.
+func TestWSRecorderModels(t *testing.T) {
+	rec := &usageLog{hold: make(chan struct{})}
+	var log bytes.Buffer
+	w := &wsRecorder{rec: rec, ctx: context.Background(), log: slog.New(slog.NewJSONHandler(&log, nil)), session: testSession}
+	ev := func(i int) UsageEvent {
+		return UsageEvent{Session: testSession, Model: fmt.Sprintf("gpt-test-model-%d", i), TokensIn: i64(int64(i)), TokensOut: i64(1)}
+	}
+	w.add(ev(0))
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if inflight, _ := rec.calls(); inflight == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the worker never called the store")
+		}
+	}
+	const n = 1000
+	for i := 1; i < n; i++ {
+		w.add(ev(i))
+	}
+	w.mu.Lock()
+	waiting, peak := len(w.queue), w.peak
+	w.mu.Unlock()
+	if waiting != wsQueueMax+1 || peak != wsQueueMax+1 {
+		t.Errorf("%d events waiting (peak %d), want %d", waiting, peak, wsQueueMax+1)
+	}
+	close(rec.hold)
+	w.idle(t)
+	evs := rec.all()
+	if len(evs) != wsQueueMax+2 {
+		t.Fatalf("%d events, want %d", len(evs), wsQueueMax+2)
+	}
+	for i, e := range evs[:wsQueueMax+1] {
+		if want := ev(i); e.Model != want.Model || !sameCount(e.TokensIn, want.TokensIn) || !sameCount(e.TokensOut, want.TokensOut) {
+			t.Errorf("event %d: model %q in %s, want %q in %d", i, e.Model, fmtCount(e.TokensIn), want.Model, i)
+		}
+	}
+	if last := evs[len(evs)-1]; last.Model != "" || last.TokensIn != nil || last.TokensOut != nil {
+		t.Errorf("the last event: model %q in %s out %s, want no model and unknown counts", last.Model, fmtCount(last.TokensIn), fmtCount(last.TokensOut))
+	}
+	if got := strings.Count(log.String(), `"level":"WARN"`); got != 1 {
+		t.Errorf("%d WARN lines, want 1:\n%s", got, log.String())
 	}
 }
 

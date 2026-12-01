@@ -18,16 +18,36 @@ import (
 	"github.com/techspeque/gaia/internal/core"
 )
 
-// usageLog is a UsageRecorder that keeps every event.
+// usageLog is a UsageRecorder that keeps every event. With hold set, each
+// call waits for it to close, as a store that lags.
 type usageLog struct {
 	mu  sync.Mutex
 	evs []UsageEvent
+
+	hold        chan struct{}
+	inflight    int // calls under way
+	maxInflight int // the most calls under way at once
 }
 
 func (l *usageLog) RecordUsage(_ context.Context, e UsageEvent) {
 	l.mu.Lock()
+	l.inflight++
+	l.maxInflight = max(l.maxInflight, l.inflight)
+	l.mu.Unlock()
+	if l.hold != nil {
+		<-l.hold
+	}
+	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.evs = append(l.evs, e)
+	l.inflight--
+}
+
+// calls returns the calls under way and the most at once.
+func (l *usageLog) calls() (inflight, most int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.inflight, l.maxInflight
 }
 
 func (l *usageLog) all() []UsageEvent {
