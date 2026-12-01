@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1004,6 +1005,62 @@ func TestReporterRefusalDropped(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// TestReportRetryLevel (fix-0012, F-13): a report that cannot be delivered
+// while the node is still connecting (the link joining the tailnet, or
+// registering) is logged at INFO and retried; once the link is ready, a
+// failure is a WARN again; the report is delivered when the host answers.
+func TestReportRetryLevel(t *testing.T) {
+	root := newRoot(t)
+	h := &fakeHost{down: true}
+	var buf strings.Builder
+	w := &lockedWriter{w: &buf}
+	link := &Link{}
+	cfg := baseConfig(root, h)
+	cfg.Link = link
+	cfg.Logger = slog.New(slog.NewJSONHandler(w, nil))
+	m := openManager(t, cfg)
+	spec := newStart(t, "exit:0")
+	if _, err := m.Start(ctxT(t), spec); err != nil {
+		t.Fatal(err)
+	}
+	retries := func(level string) int {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		n := 0
+		for _, l := range strings.Split(buf.String(), "\n") {
+			var line struct{ Level, Msg string }
+			if json.Unmarshal([]byte(l), &line) == nil && line.Msg == "reporting a session to the host failed; will retry" && line.Level == level {
+				n++
+			}
+		}
+		return n
+	}
+	waitUntil := func(what string, ok func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for !ok() {
+			if time.Now().After(deadline) {
+				t.Fatalf("waiting for %s; log:\n%s", what, buf.String())
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	for _, p := range []Phase{PhaseJoining, PhaseRegistering} {
+		link.Set(p)
+		n := retries("INFO")
+		waitUntil("an INFO retry while "+string(p), func() bool { return retries("INFO") > n })
+	}
+	if n := retries("WARN"); n != 0 {
+		t.Errorf("%d WARN retries while the node was connecting", n)
+	}
+	link.Set(PhaseReady)
+	waitUntil("a WARN retry once ready", func() bool { return retries("WARN") > 0 })
+	h.mu.Lock()
+	h.down = false
+	h.mu.Unlock()
+	waitReports(t, h, spec.ID, lastIs(core.SessionExited))
 }
 
 // TestOpenManagerRefusesBadConfig covers the configuration checks.

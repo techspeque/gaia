@@ -196,7 +196,7 @@ func nodeDaemon(cfg nodeConfig, log *slog.Logger) int {
 	if cfg.redactor == nil {
 		cfg.redactor = &logging.Redactor{}
 	}
-	mgr, local, fwd, err := openSessions(ctx, cfg.state, cfg.name, hostClient, cfg.redactor,
+	mgr, local, fwd, err := openSessions(ctx, cfg.state, cfg.name, hostClient, link, cfg.redactor,
 		node.HostUpstream(base, transport, log), log)
 	if err != nil {
 		log.Error("cannot start the node's sessions", "err", err)
