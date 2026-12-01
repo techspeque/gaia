@@ -588,9 +588,12 @@ findings:
       severity: P2
       category: behavior
       finding: 'internal/proxy/wsusage.go:407 — An error before response.created is ignored when no response is open. After a successful turn, a rejected next turn (for example invalid_previous_response_id) therefore adds no unknown usage event, and finish also adds none because recorded is nonzero. Reviewer reproduction: completed then error then close produces 1 event instead of completed plus unknown. Record each such error as unknown without double-counting at close; add multi-turn error-before-created coverage.'
-      status: open
+      status: resolved
+      resolved_by: commit 3d2af9f18104; test TestWSUsageUnknown
       cycle: 1
       file: internal/proxy/wsusage.go
+      commit: 3d2af9f1810410e6f98fdbfd7123ac2386a6d602
+      evidence: test TestWSUsageUnknown
     - id: f-052
       date: "2026-12-01"
       slice: fix-0012
