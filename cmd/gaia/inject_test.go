@@ -52,6 +52,9 @@ func TestSubscriptionInjectionEndToEnd(t *testing.T) {
 		"ANTHROPIC_BASE_URL=http://daemon.invalid", "CLAUDE_CONFIG_DIR=" + filepath.Join(home, ".claude"),
 	}
 
+	// Before the daemon starts: it copies the environment, and its node's
+	// checkout needs the test's git identity.
+	isolateGit(t)
 	e := newE2EDirs(t)
 	state := shortState(t)
 	args := []string{"--node", "--state", state, "--key-file", e.keyFile}
@@ -59,7 +62,6 @@ func TestSubscriptionInjectionEndToEnd(t *testing.T) {
 	d.waitReady(t)
 	waitLocalOnline(t, d)
 	nodeName := d.nodes(t)[0].Name
-	isolateGit(t)
 	base := t.TempDir()
 	remote, caller := filepath.Join(base, "remote.git"), filepath.Join(base, "caller")
 	gitIn(t, base, "init", "-q", "--bare", remote)

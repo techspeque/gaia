@@ -73,13 +73,15 @@ func TestOpencodeLoginEndToEnd(t *testing.T) {
 	}
 	daemonEnv := []string{"HOME=" + home, "XDG_DATA_HOME=" + filepath.Join(home, ".local", "share"), "OPENAI_API_KEY=daemon-openai-key"}
 
+	// Before the daemon starts: it copies the environment, and its node's
+	// checkout needs the test's git identity.
+	isolateGit(t)
 	e := newE2EDirs(t)
 	state := shortState(t)
 	d := startDaemonEnv(t, e.xdg, daemonEnv, "--node", "--state", state, "--key-file", e.keyFile, "--credential-wait", "1s")
 	d.waitReady(t)
 	waitLocalOnline(t, d)
 	nodeName := d.nodes(t)[0].Name
-	isolateGit(t)
 	base := t.TempDir()
 	remote, caller := filepath.Join(base, "remote.git"), filepath.Join(base, "caller")
 	gitIn(t, base, "init", "-q", "--bare", remote)
