@@ -1,10 +1,12 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -413,5 +415,45 @@ func TestSessionLogs(t *testing.T) {
 	}
 	if res, _ := do(t, s.Handler(), http.MethodPost, core.SessionLogsPath(sess.ID)); res.StatusCode != http.StatusMethodNotAllowed {
 		t.Errorf("POST logs: %d", res.StatusCode)
+	}
+}
+
+// TestSessionLogsEndWarnings (fix-0012, F-14): a node's stream that ends
+// cleanly after some output, as a node going away now ends it, logs no
+// warning; one cut mid-stream still does. The caller gets the bytes sent
+// either way.
+func TestSessionLogsEndWarnings(t *testing.T) {
+	s, _, f, _ := sessionServer(t)
+	sess, err := s.StartSession(context.Background(), startReq("node-a", "a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		end  error
+		warn bool
+	}{
+		{"node going away", nil, false},
+		{"cut mid-stream", io.ErrUnexpectedEOF, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var log bytes.Buffer
+			s.log = slog.New(slog.NewJSONHandler(&log, nil))
+			f.logs = func(_ int64, _ bool, w io.Writer) error {
+				if _, err := io.WriteString(w, "line 14\n"); err != nil {
+					return err
+				}
+				return c.end
+			}
+			rec := httptest.NewRecorder()
+			s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, core.SessionLogsPath(sess.ID)+"?"+core.LogsQuery(0, true), nil))
+			if rec.Code != http.StatusOK || rec.Body.String() != "line 14\n" {
+				t.Errorf("logs: %d %q", rec.Code, rec.Body.String())
+			}
+			warned := strings.Contains(log.String(), `"level":"WARN","msg":"streaming a session's scrollback ended early"`)
+			if warned != c.warn {
+				t.Errorf("warned %v, want %v; log:\n%s", warned, c.warn, log.String())
+			}
+		})
 	}
 }
