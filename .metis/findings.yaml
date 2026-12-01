@@ -606,3 +606,12 @@ findings:
       file: internal/proxy/usage.go
       commit: f13db8cde7d68ff4db901d9bd90eb381b477155b
       evidence: test TestWSUsageSlowStore
+    - id: f-053
+      date: "2026-12-01"
+      slice: fix-0012
+      severity: P3
+      category: observability
+      finding: internal/proxy/wsusage.go:498 promises exact token totals, but the bounded distinct-model overflow at lines 502-503 replaces counts with unknown (covered by TestWSRecorderModels). Qualify the warning or emit a once-per-episode notice when that fallback starts; document the 129-waiting-plus-one-active bound and fallback in the brief Report.
+      status: advisory
+      cycle: 2
+      file: internal/proxy/wsusage.go
