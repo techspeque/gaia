@@ -286,7 +286,12 @@ For the forwarder to know:
   model requests.
 - Against a 401, Claude Code with `ANTHROPIC_AUTH_TOKEN` retries for at
   least 45 s without output; opencode gives up after 3 attempts.
-- opencode also sends a `GET <base>/responses` (not looked into further).
+- opencode also sends a `GET <base>/responses`: a WebSocket upgrade, over
+  which it sends its main request as a `response.create` message; the
+  `POST`s are its short title request (fix-0012; seen again with opencode
+  2.3.2 on macOS against a local upstream that answered both). Gaia reads
+  the usage of both: see [providers.md](providers.md), "Usage over
+  OpenAI's Responses WebSocket".
 
 What it does not confirm: a successful, streamed answer through either
 client (the upstream refuses every request); usage figures in a real
