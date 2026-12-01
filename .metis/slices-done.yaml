@@ -595,3 +595,16 @@ slices:
       review_cycles: 0
       notes: 'The release workflow for v0.0.4-rc.3 failed its macOS job (the Linux jobs passed, and the same test passed on Linux in CI): cmd/gaia TestServiceE2E, service_e2e_test.go:106, "gaia run: exit 97 ... could not start the session: socket path <TMPDIR>/TestServiceE2E.../003/state/sessions/<id>/sv/sock is 132 bytes, longer than the 103 this platform allows". The session through a restart was added to this test by fix-0009 (F-1); before it the test started no session, so the state directory under t.TempDir() was never too deep. Other tests that start sessions use a short state directory (for example one made directly under /tmp); do the same here, and keep the launchd half of the F-1 check meaningful: the session must still outlive launchctl kickstart -k. Test-only change unless the run shows a product defect on macOS (if the session does not survive the restart there, that is a product finding: say so and fix it). This machine is macOS arm64, so the test can be run here with GAIA_SERVICE_E2E=1 (it installs and removes a launchd user agent for a throwaway state directory, as the CI job does; there is no Gaia service on this machine to disturb). If this session may not run it, say so in the Report and the operating session will run it before the slice is reviewed.'
       created: "2026-12-01"
+    - id: phase-2-gate
+      title: 'Phase 2 gate: composed-system validation'
+      type: gate
+      priority: p2
+      risk: high
+      coder: claude-code/opus-5-5
+      reviewer: codex/gpt-6-astra
+      plan: .metis/plans/phase-2-plan.md
+      plan_section: Phase Gate
+      coded: true
+      reviewed: true
+      review_cycles: 0
+      created: ""
