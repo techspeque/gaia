@@ -219,7 +219,7 @@ func runHost(args []string, stderr io.Writer, goos string) int {
 		ProxyRoutes: routes})
 	openCredentials(ctx, srv, keyFile, log)
 	if *withNode {
-		mgr, local, fwd, err := openSessions(ctx, state, name, srv, redactor, srv.LocalProxyFor(node.LocalIdentity), log)
+		mgr, local, fwd, err := openSessions(ctx, state, name, srv, nil, redactor, srv.LocalProxyFor(node.LocalIdentity), log)
 		if err != nil {
 			log.Error("cannot start the local node's sessions", "err", err)
 			return 1

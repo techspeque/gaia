@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -47,13 +48,20 @@ func (c *Client) GetSession(ctx context.Context, id core.SessionID) (core.Sessio
 	return r.Session, err
 }
 
+// checkoutNoticeAfter is how long a start with a repository runs before
+// the caller is told it waits for a session holding the node's checkout.
+var checkoutNoticeAfter = time.Second
+
 // StartSession connects, then asks the host to start req. A start with a
 // repository is bounded by ctx only: it includes readying the node's
-// checkout, and waiting for a session that holds it. A profile start that
-// finds no credential of its pool free is sent again asking the host to
-// wait for one, bounded by ctx and the host's setting; waiting, when not
-// nil, is told first, with a line for the caller.
-func (c *Client) StartSession(ctx context.Context, req core.StartSessionRequest, waiting func(msg string)) (core.Session, error) {
+// checkout, and waiting for a session that holds it; checkoutWait, when not
+// nil, is told once, with a line for the caller, when the start is still
+// waiting after checkoutNoticeAfter and a session that held the checkout
+// when it was sent still does (see holders). A profile start that finds no
+// credential of its pool free is sent again asking the host to wait for
+// one, bounded by ctx and the host's setting; waiting, when not nil, is
+// told first, with a line for the caller.
+func (c *Client) StartSession(ctx context.Context, req core.StartSessionRequest, waiting, checkoutWait func(msg string)) (core.Session, error) {
 	var r core.StartSessionResponse
 	if err := req.Validate(); err != nil {
 		return r.Session, err
@@ -64,6 +72,9 @@ func (c *Client) StartSession(ctx context.Context, req core.StartSessionRequest,
 	timeout := StopTimeout
 	if req.Repo != "" {
 		timeout = 0
+		if checkoutWait != nil {
+			defer c.noticeCheckoutWait(ctx, req, checkoutWait)()
+		}
 	}
 	_, err := c.send(ctx, c.httpClientTimeout(timeout), http.MethodPost, core.SessionsPath, req, &r)
 	var ce *core.Error
@@ -77,6 +88,84 @@ func (c *Client) StartSession(ctx context.Context, req core.StartSessionRequest,
 	req.WaitCredential = true
 	_, err = c.send(ctx, c.httpClientTimeout(0), http.MethodPost, core.SessionsPath, req, &r)
 	return r.Session, err
+}
+
+// holders are the sessions, of those the host lists, that hold or queue
+// for the node's checkout req would use: starting or running on req's node
+// in the same repository, oldest first. A node keeps one checkout per
+// repository URL, named from the URL as given (repo.DirName), and holds it
+// from a session's start until its end has been pushed; the host's record
+// of that push is not followed here, so a session that has ended and is
+// pushing is not counted.
+func holders(l []core.Session, req core.StartSessionRequest) []core.Session {
+	var out []core.Session
+	for _, s := range l {
+		if s.NodeName == req.Node && s.Repo == req.Repo &&
+			(s.State == core.SessionStarting || s.State == core.SessionRunning) {
+			out = append(out, s)
+		}
+	}
+	slices.SortFunc(out, func(a, b core.Session) int { return a.StartedAt.Compare(b.StartedAt) })
+	return out
+}
+
+// noticeCheckoutWait watches a start with a repository (fix-0012, F-12):
+// the sessions holding its checkout are read before the start is sent, so
+// its own record is not among them; if the start has not returned after
+// checkoutNoticeAfter and one of them still holds the checkout, notice is
+// told which, once. It returns the function that ends the watch, after
+// which notice is not called. Nothing is told when none held it, or the
+// host's list cannot be read.
+func (c *Client) noticeCheckoutWait(ctx context.Context, req core.StartSessionRequest, notice func(msg string)) (stop func()) {
+	var l core.ListSessionsResponse
+	if _, err := c.do(ctx, http.MethodGet, core.SessionsPath, &l); err != nil || len(holders(l.Sessions, req)) == 0 {
+		return func() {}
+	}
+	before := map[core.SessionID]bool{}
+	for _, s := range holders(l.Sessions, req) {
+		before[s.ID] = true
+	}
+	var mu sync.Mutex
+	stopped := false
+	done := make(chan struct{})
+	t := time.NewTimer(checkoutNoticeAfter)
+	go func() {
+		defer t.Stop()
+		select {
+		case <-done:
+			return
+		case <-t.C:
+		}
+		var now core.ListSessionsResponse
+		if _, err := c.do(ctx, http.MethodGet, core.SessionsPath, &now); err != nil {
+			return
+		}
+		var still []core.Session
+		for _, s := range holders(now.Sessions, req) {
+			if before[s.ID] {
+				still = append(still, s)
+			}
+		}
+		if len(still) == 0 {
+			return
+		}
+		msg := fmt.Sprintf("node %s's checkout of %s is held by session %s; waiting for it to end", req.Node, req.Repo, still[0].ID)
+		if n := len(still) - 1; n > 0 {
+			msg = fmt.Sprintf("node %s's checkout of %s is held by session %s, with %d more session(s) queued before this one; waiting for them to end",
+				req.Node, req.Repo, still[0].ID, n)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if !stopped {
+			notice(msg)
+		}
+	}()
+	return func() {
+		close(done)
+		mu.Lock()
+		stopped = true
+		mu.Unlock()
+	}
 }
 
 // StopSession connects, then stops the session with id and returns it as
@@ -269,9 +358,8 @@ func Run(args []string, env Env) int {
 	if *wait {
 		return runWait(req, *detachOnInterrupt, env)
 	}
-	sess, err := env.Client.StartSession(context.Background(), req, func(msg string) {
-		fmt.Fprintln(env.Stderr, "gaia: "+msg)
-	})
+	say := func(msg string) { fmt.Fprintln(env.Stderr, "gaia: "+msg) }
+	sess, err := env.Client.StartSession(context.Background(), req, say, say)
 	if err != nil {
 		return env.Client.Fail(env.Stderr, err)
 	}

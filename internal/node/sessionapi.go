@@ -357,13 +357,20 @@ func SessionHandler(s *LocalSessions, reg core.SecretRegistrar, check PeerCheck,
 			writeNodeError(w, err, log)
 			return
 		}
+		ctx, leaving, stop := streamContext(r.Context())
+		defer stop()
 		fw := NewStreamWriter(w)
-		err = s.SessionLogs(r.Context(), id, off, follow, fw)
-		if err != nil && !fw.Started() {
+		err = s.SessionLogs(ctx, id, off, follow, fw)
+		switch {
+		case err != nil && leaving():
+			// The node is shutting down: the stream ends cleanly, at once,
+			// and the reader resumes from what it got once the node is
+			// back (fix-0012, F-14).
+			log.Info("a session's scrollback stream closed: the node is shutting down", "session", id.String())
+		case err != nil && !fw.Started():
 			writeNodeError(w, err, log)
 			return
-		}
-		if err != nil && r.Context().Err() == nil {
+		case err != nil && r.Context().Err() == nil:
 			log.Warn("streaming a session's scrollback to the host ended early", "session", id.String(), "err", err)
 		}
 		fw.Finish()
@@ -381,6 +388,46 @@ func SessionHandler(s *LocalSessions, reg core.SecretRegistrar, check PeerCheck,
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// goingAwayKey is the request-context key of the channel WithGoingAway
+// puts there.
+type goingAwayKey struct{}
+
+// WithGoingAway returns ctx carrying away, a channel the server closes when
+// it begins to shut down; use it as the http.Server's BaseContext, and
+// close away from RegisterOnShutdown. A followed scrollback stream of
+// SessionHandler then ends cleanly at once, rather than holding the
+// shutdown until its grace period runs out and being cut.
+func WithGoingAway(ctx context.Context, away <-chan struct{}) context.Context {
+	return context.WithValue(ctx, goingAwayKey{}, away)
+}
+
+// streamContext is ctx, also cancelled when the server carrying the
+// request goes away (WithGoingAway); leaving reports whether it has. stop
+// releases what watches it.
+func streamContext(ctx context.Context) (out context.Context, leaving func() bool, stop func()) {
+	away, _ := ctx.Value(goingAwayKey{}).(<-chan struct{})
+	if away == nil {
+		return ctx, func() bool { return false }, func() {}
+	}
+	out, cancel := context.WithCancel(ctx)
+	go func() {
+		select {
+		case <-away:
+			cancel()
+		case <-out.Done():
+		}
+	}()
+	leaving = func() bool {
+		select {
+		case <-away:
+			return true
+		default:
+			return false
+		}
+	}
+	return out, leaving, cancel
 }
 
 // maxNodeRequest bounds a node API request body.

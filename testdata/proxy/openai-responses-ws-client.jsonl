@@ -1,0 +1,2 @@
+{"type":"response.create","model":"gpt-test-model-ws-1","store":false,"instructions":"An invented instruction.","input":[{"role":"user","content":[{"type":"input_text","text":"An invented first question."}]}]}
+{"type":"response.create","model":"gpt-test-model-ws-1","store":false,"previous_response_id":"resp_TESTWSFIXTURE00000000000001","input":[{"role":"user","content":[{"type":"input_text","text":"An invented second question."}]}]}

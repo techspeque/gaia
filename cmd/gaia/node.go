@@ -196,7 +196,7 @@ func nodeDaemon(cfg nodeConfig, log *slog.Logger) int {
 	if cfg.redactor == nil {
 		cfg.redactor = &logging.Redactor{}
 	}
-	mgr, local, fwd, err := openSessions(ctx, cfg.state, cfg.name, hostClient, cfg.redactor,
+	mgr, local, fwd, err := openSessions(ctx, cfg.state, cfg.name, hostClient, link, cfg.redactor,
 		node.HostUpstream(base, transport, log), log)
 	if err != nil {
 		log.Error("cannot start the node's sessions", "err", err)
@@ -325,13 +325,19 @@ func dialHint(err error, host, dnsName string, online bool) error {
 }
 
 // serveHTTP serves h on l until ctx is done, then shuts down, waiting up to
-// five seconds for requests in flight. It closes l.
+// five seconds for requests in flight. Followed scrollback streams end at
+// once when the shutdown begins (node.WithGoingAway), so a caller
+// attached to a session does not hold a restart for the grace period. It
+// closes l.
 func serveHTTP(ctx context.Context, l net.Listener, h http.Handler, log *slog.Logger) error {
+	away := make(chan struct{})
 	srv := &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		BaseContext:       func(net.Listener) context.Context { return node.WithGoingAway(context.Background(), away) },
 	}
+	srv.RegisterOnShutdown(func() { close(away) })
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(l) }()
 	select {

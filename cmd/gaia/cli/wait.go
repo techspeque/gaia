@@ -152,6 +152,8 @@ func runWait(req core.StartSessionRequest, detachOnInterrupt bool, env Env) int 
 		s, err := env.Client.StartSession(ctx, req, func(msg string) {
 			lending.Store(true)
 			fmt.Fprintln(env.Stderr, "gaia: "+msg)
+		}, func(msg string) {
+			fmt.Fprintln(env.Stderr, "gaia: "+msg)
 		})
 		got <- started{s, err}
 	}()

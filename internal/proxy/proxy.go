@@ -124,6 +124,12 @@ type Proxy struct {
 	now    func() time.Time
 	// captured, when set (by tests), sees each capture as it finishes.
 	captured func(*capture)
+	// wsCaptured, when set (by tests), sees each WebSocket capture as it
+	// finishes.
+	wsCaptured func(*wsCapture)
+	// wsRecording, when set (by tests), sees each WebSocket's recorder as
+	// the connection opens.
+	wsRecording func(*wsRecorder)
 }
 
 type route struct {

@@ -335,6 +335,82 @@ func TestRunProfileNoArgv(t *testing.T) {
 	}
 }
 
+// TestRunWaitsForCheckout (fix-0012, F-12): a start whose node checkout is
+// held by another session tells the caller, while it waits, the repository
+// and the holding session; nothing is told when no session held it, when
+// the holder is on another node or repository, when the holder ended
+// before the notice was due, or when the start returned in time.
+func TestRunWaitsForCheckout(t *testing.T) {
+	old := checkoutNoticeAfter
+	checkoutNoticeAfter = 50 * time.Millisecond
+	t.Cleanup(func() { checkoutNoticeAfter = old })
+	const repoURL = "https://git.invalid/team/r.git"
+	holder := core.NewSessionID([16]byte{7})
+	queued := core.NewSessionID([16]byte{8})
+	mine := core.NewSessionID([16]byte{9})
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	sess := func(id core.SessionID, node, repo string, st core.SessionState, started time.Time) core.Session {
+		return core.Session{ID: id, NodeID: testNode, NodeName: node, Repo: repo, Branch: "main", Mode: core.SessionHeadless,
+			Argv: []string{"a"}, State: st, StartedAt: started}
+	}
+	for _, c := range []struct {
+		name   string
+		before []core.Session // the list before the start is sent
+		after  []core.Session // the list when the notice is due
+		slow   bool           // the start returns only after the notice was due
+		want   string         // "" for no notice
+	}{
+		{"held", []core.Session{sess(holder, "node-b", repoURL, core.SessionRunning, at)},
+			[]core.Session{sess(holder, "node-b", repoURL, core.SessionRunning, at)}, true,
+			"gaia: node node-b's checkout of " + repoURL + " is held by session " + holder.String() + "; waiting for it to end"},
+		{"held and queued", []core.Session{sess(queued, "node-b", repoURL, core.SessionStarting, at.Add(time.Second)),
+			sess(holder, "node-b", repoURL, core.SessionRunning, at)},
+			[]core.Session{sess(holder, "node-b", repoURL, core.SessionRunning, at), sess(queued, "node-b", repoURL, core.SessionStarting, at.Add(time.Second)),
+				sess(mine, "node-b", repoURL, core.SessionStarting, at.Add(2*time.Second))}, true,
+			"gaia: node node-b's checkout of " + repoURL + " is held by session " + holder.String() + ", with 1 more session(s) queued before this one; waiting for them to end"},
+		{"no holder", nil, []core.Session{sess(mine, "node-b", repoURL, core.SessionStarting, at)}, true, ""},
+		{"other node and repository, ended", []core.Session{sess(holder, "node-c", repoURL, core.SessionRunning, at),
+			sess(queued, "node-b", "https://git.invalid/team/other.git", core.SessionRunning, at),
+			sess(mine, "node-b", repoURL, core.SessionExited, at)}, nil, true, ""},
+		{"holder ended before the notice", []core.Session{sess(holder, "node-b", repoURL, core.SessionRunning, at)},
+			[]core.Session{sess(holder, "node-b", repoURL, core.SessionExited, at), sess(mine, "node-b", repoURL, core.SessionStarting, at)}, true, ""},
+		{"start in time", []core.Session{sess(holder, "node-b", repoURL, core.SessionRunning, at)},
+			[]core.Session{sess(holder, "node-b", repoURL, core.SessionRunning, at)}, false, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := newSessionDaemon()
+			var mu sync.Mutex
+			sent := false
+			d.mux.HandleFunc("GET "+core.SessionsPath, func(w http.ResponseWriter, _ *http.Request) {
+				mu.Lock()
+				l := c.before
+				if sent {
+					l = c.after
+				}
+				mu.Unlock()
+				writeJSON(w, http.StatusOK, core.ListSessionsResponse{Sessions: l})
+			})
+			d.mux.HandleFunc("POST "+core.SessionsPath, func(w http.ResponseWriter, _ *http.Request) {
+				mu.Lock()
+				sent = true
+				mu.Unlock()
+				if c.slow {
+					time.Sleep(10 * checkoutNoticeAfter)
+				}
+				writeJSON(w, http.StatusOK, core.StartSessionResponse{Session: sess(mine, "node-b", repoURL, core.SessionRunning, at)})
+			})
+			cl := &Client{Dir: fakeDaemon(t, d)}
+			code, out, errOut := runCmd(Run, cl, "--node", "node-b", "--detach", "--repo", repoURL, "--branch", "main", "--", "a")
+			if code != 0 || out != mine.String()+"\n" {
+				t.Fatalf("exit %d %q %q", code, out, errOut)
+			}
+			if got := strings.TrimSpace(errOut); got != c.want {
+				t.Errorf("stderr %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 // TestRunWaitsForCredential: a busy pool is told on stderr and the start
 // is sent again asking the host to wait; its refusal after the wait is 92.
 func TestRunWaitsForCredential(t *testing.T) {

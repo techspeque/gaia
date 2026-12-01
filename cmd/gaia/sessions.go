@@ -44,8 +44,9 @@ const (
 // the state directory: in local-only mode the host's in-process proxy
 // (host.Server.LocalProxyFor), on another machine the host over the
 // tailnet (node.HostUpstream). The caller closes the returned forwarder
-// after the manager.
-func openSessions(ctx context.Context, state, name string, reporter node.Reporter, reg core.SecretRegistrar,
+// after the manager. link is where the node stands with the host, nil for
+// one that reaches it in-process (node.ManagerConfig.Link).
+func openSessions(ctx context.Context, state, name string, reporter node.Reporter, link *node.Link, reg core.SecretRegistrar,
 	upstream http.Handler, log *slog.Logger) (*node.Manager, *node.LocalSessions, *node.Forwarder, error) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -69,6 +70,7 @@ func openSessions(ctx context.Context, state, name string, reporter node.Reporte
 		Supervisor:    []string{exe, "supervise"},
 		SupervisorEnv: os.Environ(),
 		Reporter:      reporter,
+		Link:          link,
 		Logger:        log,
 		Workspace:     ws,
 		Name:          name,

@@ -582,3 +582,36 @@ findings:
       file: internal/node/logindir.go
       commit: e24e42a92ff5e4ccc724c3b1e9b1bd7b09deb8de
       evidence: test TestRuntimeDirFallback
+    - id: f-051
+      date: "2026-12-01"
+      slice: fix-0012
+      severity: P2
+      category: behavior
+      finding: 'internal/proxy/wsusage.go:407 — An error before response.created is ignored when no response is open. After a successful turn, a rejected next turn (for example invalid_previous_response_id) therefore adds no unknown usage event, and finish also adds none because recorded is nonzero. Reviewer reproduction: completed then error then close produces 1 event instead of completed plus unknown. Record each such error as unknown without double-counting at close; add multi-turn error-before-created coverage.'
+      status: resolved
+      resolved_by: commit 3d2af9f18104; test TestWSUsageUnknown
+      cycle: 1
+      file: internal/proxy/wsusage.go
+      commit: 3d2af9f1810410e6f98fdbfd7123ac2386a6d602
+      evidence: test TestWSUsageUnknown
+    - id: f-052
+      date: "2026-12-01"
+      slice: fix-0012
+      severity: P2
+      category: performance
+      finding: 'internal/proxy/usage.go:73 — Every completed response spawns an unrestricted recording goroutine with an uncancellable context, so pending writes and retained events from one connection have no fixed memory bound when the recorder lags. Reviewer reproduction held the recorder and delivered 4096 completed events: all 4096 writes were simultaneously pending while capture held() reported zero. Bound outstanding recording work and its retained memory while preserving the brief’s forwarding/accounting contract; test a slow recorder, including pending writes in the memory bound rather than only parser buffers.'
+      status: resolved
+      resolved_by: commit f13db8cde7d6; test TestWSUsageSlowStore
+      cycle: 1
+      file: internal/proxy/usage.go
+      commit: f13db8cde7d68ff4db901d9bd90eb381b477155b
+      evidence: test TestWSUsageSlowStore
+    - id: f-053
+      date: "2026-12-01"
+      slice: fix-0012
+      severity: P3
+      category: observability
+      finding: internal/proxy/wsusage.go:498 promises exact token totals, but the bounded distinct-model overflow at lines 502-503 replaces counts with unknown (covered by TestWSRecorderModels). Qualify the warning or emit a once-per-episode notice when that fallback starts; document the 129-waiting-plus-one-active bound and fallback in the brief Report.
+      status: advisory
+      cycle: 2
+      file: internal/proxy/wsusage.go

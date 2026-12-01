@@ -132,11 +132,22 @@ func (t *legTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	t.l.addf("proxy->upstream response %d, content-length %d, transfer-encoding %q",
 		res.StatusCode, res.ContentLength, res.TransferEncoding)
-	if res.Body != nil && res.Body != http.NoBody {
+	if rwc, ok := res.Body.(io.ReadWriteCloser); ok && res.StatusCode == http.StatusSwitchingProtocols {
+		// An upgrade's body is the connection, which the proxy writes to.
+		res.Body = &legConn{legBody: legBody{ReadCloser: rwc, l: t.l, name: "proxy read of the upgraded upstream"}, w: rwc}
+	} else if res.Body != nil && res.Body != http.NoBody {
 		res.Body = &legBody{ReadCloser: res.Body, l: t.l, name: "proxy read of the upstream body"}
 	}
 	return res, nil
 }
+
+// legConn is a legBody over an upgraded connection: writes pass through.
+type legConn struct {
+	legBody
+	w io.Writer
+}
+
+func (c *legConn) Write(p []byte) (int, error) { return c.w.Write(p) }
 
 // traceLegs puts p's upstream requests on up's timeline. Each route keeps
 // the transport New gave it underneath.

@@ -204,7 +204,7 @@ func TestAPIKeyLocalEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	router := &sessionRouter{}
 	e := newAPIKeyHost(t, router)
-	mgr, local, fwd, err := openSessions(ctx, e.state, "gaia-host", e.srv, e.red,
+	mgr, local, fwd, err := openSessions(ctx, e.state, "gaia-host", e.srv, nil, e.red,
 		e.srv.LocalProxyFor(node.LocalIdentity), logging.New(e.log, e.red))
 	if err != nil {
 		t.Fatal(err)
@@ -332,7 +332,7 @@ func TestAPIKeyTailnetEndToEnd(t *testing.T) {
 	open := func() {
 		t.Helper()
 		var err error
-		mgr, local, fwd, err = openSessions(ctx, nodeState, "gaia-node1", hostClient, nodeRed,
+		mgr, local, fwd, err = openSessions(ctx, nodeState, "gaia-node1", hostClient, nil, nodeRed,
 			node.HostUpstream(hostURL, transport, nlog), nlog)
 		if err != nil {
 			t.Fatal(err)

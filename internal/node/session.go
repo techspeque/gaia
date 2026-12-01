@@ -88,6 +88,11 @@ type ManagerConfig struct {
 	SupervisorEnv []string
 	// Reporter receives every state change. Nil keeps reports queued.
 	Reporter Reporter
+	// Link is where the node stands with its host. While it is not ready
+	// (the node is joining the tailnet, registering or confirming), a report
+	// that cannot be delivered is expected and logged at INFO, not WARN;
+	// it is retried all the same. Nil: always ready.
+	Link *Link
 	// MaxScrollback bounds each session's scrollback on disk, and
 	// MaxScrollbackTotal the sum over every session; it is at least
 	// MaxScrollback.
@@ -1186,8 +1191,13 @@ func (m *Manager) transition(rec *record, to core.SessionState, code *int, signa
 	case to.Terminal() && rec.Sync == core.SyncPending:
 		m.startFinish(rec)
 	case to == core.SessionLost:
-		// Its agent may be gone with the supervisor: the checkout is let
-		// go unpushed, and the next Prepare pushes or refuses what is left.
+		// The end state of a lost session (fix-0012, F-13): it stays lost,
+		// its sync pending, as the report contract settles a sync only for
+		// an ended session, and its loss is reported once (reregister).
+		// Its agent may be gone with the supervisor: the checkout is let go
+		// unpushed, with what the agent committed on its branch; the next
+		// session on that branch pushes it first (repo.Checkout.Prepare),
+		// or a person pushes it by hand.
 		m.releaseHold(rec.SessionID)
 	}
 	if to.Terminal() {
@@ -1224,9 +1234,15 @@ func (m *Manager) queue(rec *record) {
 }
 
 // reregister queues a report of a live session's current state unless the
-// last report queued already says it. Callers hold mu.
+// last report queued already says it, or the session is lost and the host
+// has every report of it: a loss is reported once, by its transition, and
+// not again at each daemon start (fix-0012, F-13). Callers hold mu.
 func (m *Manager) reregister(rec *record) {
-	if n := len(rec.Pending); n > 0 && rec.Pending[n-1].State == rec.State {
+	n := len(rec.Pending)
+	if n > 0 && rec.Pending[n-1].State == rec.State {
+		return
+	}
+	if n == 0 && rec.State == core.SessionLost {
 		return
 	}
 	m.queue(rec)
@@ -1328,7 +1344,13 @@ func (m *Manager) flush(ctx context.Context) bool {
 				return false
 			}
 			if err != nil && !finalRefusal(err) {
-				m.log.Warn("reporting a session to the host failed; will retry", "session", id.String(), "seq", r.Seq, "err", err)
+				level := slog.LevelWarn
+				if m.cfg.Link.State().Phase != PhaseReady {
+					// Expected while the node connects, as at every daemon
+					// start before the tailnet is joined (fix-0012, F-13).
+					level = slog.LevelInfo
+				}
+				m.log.Log(ctx, level, "reporting a session to the host failed; will retry", "session", id.String(), "seq", r.Seq, "err", err)
 				return false
 			}
 			if err != nil {

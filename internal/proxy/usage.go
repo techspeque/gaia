@@ -40,7 +40,9 @@ type UsageEvent struct {
 
 // UsageRecorder takes the usage event of each upstream response. It is
 // called once per response, after the body is closed, and must not block
-// for long.
+// for long; for responses read from a WebSocket, as they end, from the
+// connection's recording worker, so calls may be concurrent across
+// connections.
 type UsageRecorder interface {
 	RecordUsage(ctx context.Context, e UsageEvent)
 }
@@ -62,10 +64,27 @@ func (p *Proxy) captureUsage(rt *route) func(*http.Response) error {
 		g, _ := res.Request.Context().Value(grantKey{}).(grant)
 		ev := UsageEvent{Session: g.Session, Credential: g.Credential, Provider: rt.Provider.Name}
 		ctx := context.WithoutCancel(res.Request.Context())
+		if rwc, ok := res.Body.(io.ReadWriteCloser); ok && isWebSocket(res) && rt.Provider.Usage == core.UsageOpenAI {
+			// A WebSocket: its server-to-client messages are read from a
+			// copy as they pass, one event per response (wsusage.go).
+			w := &wsRecorder{rec: p.usage, ctx: ctx, log: p.log, session: g.Session}
+			emit := func(r wsResult) {
+				e := ev
+				e.Model, e.TokensIn, e.TokensOut, e.At = r.model, r.in, r.out, p.now().UTC()
+				// Queued for the connection's one recording worker: the
+				// bytes read wait for no store (wsRecorder).
+				w.add(e)
+			}
+			if p.wsRecording != nil {
+				p.wsRecording(w)
+			}
+			res.Body = &wsBody{rwc: rwc, c: newWSCapture(rt.Provider.Usage, res.Header, emit), end: p.wsCaptured}
+			return nil
+		}
 		c := newCapture(rt.Provider.Usage, res.Header)
 		if res.StatusCode == http.StatusSwitchingProtocols || res.Body == nil || res.Body == http.NoBody {
-			// An upgrade's body is the connection itself, and an empty
-			// body has nothing to read: record the response as is.
+			// Any other upgrade's body is the connection itself, and an
+			// empty body has nothing to read: record the response as is.
 			c.eof = res.StatusCode != http.StatusSwitchingProtocols
 			p.finish(ctx, c, ev)
 			return nil

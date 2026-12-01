@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -322,5 +323,100 @@ func TestRepoSessionFinishAfterRestart(t *testing.T) {
 	waitReports(t, h, spec.ID, syncIs(core.SyncDone))
 	if msg := gitT(t, f.remote, "log", "-1", "--format=%s", "main"); msg != "agent" {
 		t.Errorf("remote head %q", msg)
+	}
+}
+
+// runManager opens a manager on cfg and runs its reports until the
+// returned function closes it, as one daemon's life.
+func runManager(t *testing.T, cfg ManagerConfig) (*Manager, func()) {
+	t.Helper()
+	m, err := OpenManager(ctxT(t), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { m.Run(ctx); close(done) }()
+	return m, func() { cancel(); <-done; m.Close() }
+}
+
+// lostScript commits in the checkout, says so, and stays.
+const lostScript = "echo x >> f && git add f && git commit -qm lost-work && echo committed && sleep 30"
+
+// startCommitted starts lostScript on m and returns once its commit is made.
+func startCommitted(t *testing.T, f *repoFixture, m *Manager) (StartSpec, SessionInfo) {
+	t.Helper()
+	spec := f.start(t, lostScript)
+	info, err := m.Start(ctxT(t), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(-info.PID, syscall.SIGKILL) }) // the orphaned agent
+	waitInfo(t, func() (SessionInfo, error) { return info, nil },
+		func(SessionInfo) bool { return strings.Contains(scrollback(t, m, spec.ID), "committed") }, "the agent's commit")
+	return spec, info
+}
+
+// TestLostSessionEndState (fix-0012, F-13): a session whose supervisor is
+// killed is lost, and its loss is reported once: two daemon restarts send
+// no further report of it. It stays lost with its sync pending, its branch
+// unpushed, what its agent committed left in the node's checkout; the
+// next session on that branch pushes that work first, then its own.
+func TestLostSessionEndState(t *testing.T) {
+	f := newRepoFixture(t)
+	root := newRoot(t)
+	h := &fakeHost{}
+	cfg := baseConfig(root, h)
+	cfg.Workspace = f.ws
+	tip := f.tip(t)
+	m, closeM := runManager(t, cfg)
+	spec, info := startCommitted(t, f, m)
+	if err := syscall.Kill(info.SupervisorPID, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, m, spec.ID, core.SessionLost)
+	rs := waitReports(t, h, spec.ID, lastIs(core.SessionLost))
+	checkReportOrder(t, rs)
+	if last := rs[len(rs)-1]; last.Sync != core.SyncPending {
+		t.Errorf("last report %+v, want lost with sync pending", last)
+	}
+	closeM()
+	sent := len(h.of(spec.ID))
+
+	for i := range 2 {
+		ws, err := repo.Open(f.ws.Root())
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Workspace = ws
+		m2, closeM2 := runManager(t, cfg)
+		time.Sleep(300 * time.Millisecond) // a report would go out at once: the host is up
+		got, _ := m2.Get(spec.ID)
+		closeM2()
+		if got.State != core.SessionLost || got.Sync != core.SyncPending {
+			t.Errorf("restart %d: %+v", i+1, got)
+		}
+	}
+	if again := h.of(spec.ID); len(again) != sent {
+		t.Errorf("restarts sent %d more reports of the lost session: %+v", len(again)-sent, again[sent:])
+	}
+	if f.tip(t) != tip {
+		t.Errorf("the lost session's branch was pushed")
+	}
+
+	// The next session on the branch pushes the lost session's work first.
+	ws, err := repo.Open(f.ws.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Workspace = ws
+	m3 := openManager(t, cfg)
+	next := f.start(t, commitScript)
+	if _, err := m3.Start(ctxT(t), next); err != nil {
+		t.Fatal(err)
+	}
+	waitReports(t, h, next.ID, syncIs(core.SyncDone))
+	if log := gitT(t, f.remote, "log", "-2", "--format=%s", "main"); log != "agent\nlost-work" {
+		t.Errorf("remote history %q, want the lost session's commit under the next session's", log)
 	}
 }
