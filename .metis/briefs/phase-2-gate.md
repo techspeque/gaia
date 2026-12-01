@@ -391,3 +391,150 @@ hosts, with the service units written again by `gaia service install`
 | R11 | A short smoke of the rest | — | each of the four profiles completes a one-line prompt on each node; G1's integrated run is not repeated unless R2 to R10 show a reason |
 
 The report goes below as "Run 2". Not flipped: the verdict is the Human's.
+
+### Run 2 — 2026-12-01, v0.0.4-rc.3
+
+Coder's evidence; the verdict is the Human's. Release candidate
+v0.0.4-rc.3 (commit 8feb4ad) on both gate hosts, installed from the
+candidate's signed files, both units rewritten by `gaia service install`
+(`KillMode=process`). Run by the agent from the laptop over ssh,
+00:40–00:53Z. Same conventions as run 1: every `gaia` command ran on a
+gate host, host A the caller unless a step says otherwise, stdin from
+`/dev/null` unless a secret was piped; the "test repository" is the
+maintainer's existing private repository on `main` (read only); R3 used
+the throwaway repository `techspeque/gaia-gate-sandbox-91b780`. Fake agent:
+`testdata/fakeagent` built for linux/amd64 from this branch, also under the
+base name `claude`. Test secrets (one Anthropic test key, a throwaway key
+and a passphrase) were generated for the run with `openssl rand`. Evidence
+is kept outside the repository. No sudo, no reboot, nothing of Ship
+touched.
+
+"Observed" is what a command printed or a file held. "Inferred" is marked.
+
+#### R1: versions; the real store unchanged — PASS
+
+- 00:40:29Z `gaia --version` on both hosts: `gaia 0.0.4-rc.3 (commit 8feb4ad) linux/amd64`; units hold `KillMode=process` (line 11), `systemctl --user show gaia`: `KillMode=process`, `NRestarts=0`. Clients: Claude Code 2.1.332, opencode v2.4.3. Both hosts have a global git identity.
+- `gaia nodes` (exit 0): node A and node B online, 0.0.4-rc.3. `gaia creds list`: `anthropic-key`, `chatgpt-sub`, `claude-sub`, `openai-key`. `gaia profiles list`: `chatgpt`, `claude-api`, `claude-max`, `openai-api`.
+- 00:52:48Z, after the run and its clean-up: the same four credentials and four profiles by name. No real credential was rotated or removed by the run. `chatgpt-sub` shows one `rotate` event at 00:50:06Z by node B: that is the R8 `chatgpt` session's login being returned to the host when it ended (inferred: opencode refreshed it), not a rotation by the run.
+
+#### R2: G3 again, node restarted and upgraded mid-session — PASS
+
+- 00:40:51Z caller on host A: `gaia run --node <node B> --repo <test repository> --branch main --wait -- fakeagent stream:150:1s exit:5`.
+- 00:41:06Z on host B `systemctl --user restart gaia` (caller at `line 14`): new daemon, rc.3; the caller's output went on.
+- 00:41:28Z `sh install.sh --version v0.0.4-rc.2` (signatures and checksum verified, exit 0), 00:41:31Z restart (caller at `line 40`): node back as `0.0.4-rc.2`, online; the output went on.
+- 00:41:53Z `cd ~/gaia-rc3 && sh install.sh --from . --version v0.0.4-rc.3` (exit 0), 00:41:55Z restart (caller at `line 63`): node back as `0.0.4-rc.3`, online.
+- The caller exited **5** at 00:43:22Z. Its output was `line 1` … `line 150`, each once (`diff` against `seq` empty); `gaia logs` the same bytes; `gaia ls -o json`: `exited`, `exit_code 5`, `sync done`. The rc.2 daemon reattached to a supervisor an rc.3 daemon had started, and the rc.3 daemon to it.
+- Each of the three stops took about 5 s and logged `connections still open after the shutdown grace period; closing them` (WARN) on the node, and on the host `streaming a session's scrollback ended early` `unexpected EOF` (WARN); the caller's stream resumed with nothing lost or repeated. F-14.
+
+#### R3: G7 again, every Gaia process killed — PASS (the agent died with its supervisor)
+
+- 00:44:26Z caller on host A: session on node B, branch `gate-r3` (made from `main` for the run), a shell loop committing one file every 0.2 s and printing `committed N`. Processes on host B: node daemon, `gaia supervise` (its own session), the agent `sh` (its own process group, in the supervisor's session).
+- 00:44:35.97Z `pkill -KILL -u $USER -x gaia` on both hosts (host A: host daemon and the caller; host B: node daemon and supervisor). systemd restarted both daemons (`NRestarts=1`).
+- The agent: 3 s later no `sh` of the session was left on host B. Its last commit is `gate r3 45`; the caller's last line, and the scrollback's, is `committed 44`. Inferred: the agent died at its next write, its output's reader (the supervisor) being gone (SIGPIPE); with `KillMode=process` it was not signalled by systemd.
+- Node checkout: `## gate-r3...origin/gate-r3 [ahead 45]`, nothing uncommitted, no `*.lock` under `.git`, `git fsck` exit 0. A person can push it by hand. The caller exited 137. `gaia ls -o json`: `state lost`, `exit_code null`, `sync pending`; the supervisor's `state.json` `exit_code null`. The branch was not pushed by the next daemon (remote `gate-r3` still at `main`).
+
+#### R4: GP5, the node case — PASS
+
+- 00:45:32Z a test API key (`gate-anth-key`, profile `gate-p-anth-key`) session on node B, `--detach`, fake `claude` saving its session token and base URL and sleeping 150 s. On host B a loop sent one request a second to the forwarder with that token (`POST …/v1/messages`); a provider answer (401 for the test key) counts as success.
+- 00:45:48.16Z `systemctl --user restart gaia` on host B: the daemon was back at 00:45:48.04Z (forwarder on the same port, `127.0.0.1:38767`), registered 00:45:53.56Z. One request got no answer (00:45:48.5Z, curl timeout 3 s; node log `forwarding an API-key request to the host failed`); from 00:45:52.78Z every request reached the provider: **4.7 s** after the stop.
+- 00:46:13.18Z `systemctl --user kill --kill-whom=main -s KILL gaia` on host B; started 00:46:18.20Z; requests 00:46:13–17Z no answer, 00:46:18.56Z 503 `gaia: the host cannot be reached from this node`; from 00:46:19.58Z every request reached the provider: **1.4 s** after the node was back, 6.4 s after the kill.
+- The session ran through both and ended `exited`, `exit_code 0`, `sync done` at 00:48:03Z.
+
+#### R5: G12, usage — FAIL in part (F-11, which is F-2, known going in)
+
+- 00:47:11Z `--profile claude-api` on node B, `claude -p 'Reply with exactly: ok' --model haiku`: `ok`, exit 0. `gaia usage --since 24h`, `anthropic-key` `claude-haiku-5-5`: 6 → 7 requests, tokens in 109,636 → 127,998 (+18,362), out 24 → 28 (+4), unknown 0. Claude Code's tokens are shown.
+- 00:48:06Z `--profile openai-api` on node A, `opencode run -m openai/gpt-5.4-mini 'Reply with exactly: ok'`: `> build · gpt-5.4-mini`, `ok`, exit 0. `openai-key`: model `""` 6 → 7 requests, `gpt-6-luna` 5 → 6, every one `unknown`, 0 tokens. The same on node B at 00:48:41Z (`ok`, exit 0): `""` 8, `gpt-6-luna` 7. Each opencode session adds one row of each, neither with tokens.
+- What the opencode session on node B sent through the proxy, from the host's request log (00:48:41–47Z, nothing else under `/proxy/`): one request, `GET /proxy/openai/v1/responses`, logged status 200, 3,238 ms. No POST. The node's forwarder logged only `forwarder listening` / `closed`. Inferred, not confirmed: a GET on `/v1/responses` held for 3 s is a WebSocket upgrade (the host's request log records 200 for a hijacked connection, so an upgrade is not visible as 101 there); the second usage row (`gpt-6-luna`) has no request line of its own in the host log. The session on host A's own node left no `/proxy/` line in the host's request log at all, though its usage rows were recorded.
+- Also observed: the `claude-api` session's start took 53 s (host log `POST /api/v1/sessions` 53,523 ms). The node waited for the test repository's checkout, held by R4's still running session on the same repository, and started it at 00:48:05Z when that one ended; the caller printed nothing about the wait. F-12.
+
+#### R6: G21 again — PASS
+
+- `gaia nodes clients` (text, 00:40:29Z) prints for each node a row `left out of the PATH: <home>/.opencode/bin has mode 0775, writable by group or others (chmod go-w)`, found by `default`; `-o json` has `skipped: [{dir, reason}]` for each node.
+- Log: each node daemon start on rc.3 logs one WARN `default session-path directories left out of the session's PATH` with the reason (host B: 6 starts, 6 lines; none at the rc.2 start).
+- 00:49:18Z a throwaway program placed only in `~/.opencode/bin` (0775) on host B, run by name: exit **97**, `cannot run "gaia-gate-probe-oc": not found in the session's PATH (searched …, <home>/.local/bin); left out of the session's PATH: <home>/.opencode/bin has mode 0775, writable by group or others (chmod go-w)`. Probe removed.
+
+#### R7: git identity — PASS
+
+- Reproduced without touching the user's configuration: in node A's own checkout of the throwaway repository, repository-local `user.useConfigOnly=true`, `user.name=""`, `user.email=""`; `git var GIT_AUTHOR_IDENT` there: `fatal: empty ident name (for <>) not allowed`, exit 128.
+- 00:49:34Z `gaia run --node <node A> --repo <throwaway> --branch main --wait -- touch <file>`: exit **93**, `sync before session failed: no_identity (branch main): git has no identity to commit with on this node: set user.name and user.email (git config --global user.name ...; git config --global user.email ...) as the node's user, then start again`. The checkout unchanged (branch, HEAD, status empty), the agent did not run (file absent), session `failed`.
+- The three local keys removed afterwards; `git var` works again there. README "On each node" names `user.name`/`user.email` and the 93 refusal (README.md:319-322).
+
+#### R8: the lent login's place — PASS
+
+- Host B's unit: `UnsetEnvironment=XDG_RUNTIME_DIR`; the daemon's environment has no `XDG_RUNTIME_DIR`. `/run/user/<uid>`: 0700, owned by the user, tmpfs.
+- 00:50:02Z a `chatgpt` session on node B (`opencode run -m openai/gpt-5.6-luna …`: `ok`, exit 0), watched every 0.2 s by path and mode only: the session's login directories were `/run/user/<uid>/gaia/<node B>/sessions/<id>/{cache,config,data,state}` (0700; opencode's own `opencode` subdirectories in them 0775), from 00:50:02.20Z to 00:50:06.77Z, then removed. Under the state directory's session directory, no `login` entry at any time (it holds `session.json`, `supervisor.log`, `sv/`). The login files' contents were not read.
+
+#### R9: passphrase from standard input — PASS
+
+- Throwaway host on host A (`gaia host --state <throwaway>/state --node --name gaia-gate-throw --key-file <throwaway>/keydir/store.key`, private `XDG_RUNTIME_DIR`), a throwaway key and profile. Attempts 1 and 2 (00:50:46Z, 00:51:03Z) had script errors in the `gaia run` lines (no `--node`, then no `--repo`); the passphrase results were the same as attempt 3, 00:51:15Z:
+- `--set-passphrase` with the passphrase twice on two lines: exit 1, `standard input holds more than one line; a passphrase is one line, and nothing was changed`; key file still there; `gaia run --profile` exit 0. With an inner line break and no final newline: the same refusal.
+- With one line: exit 0, sealed, key file removed. After a restart: `gaia run --profile` exit **92** `the credential store is locked; run gaia unlock on the host`; `gaia unlock` with two lines: exit 1, the same refusal, still locked (92); with a wrong passphrase: exit 1; with the one line: unlocked, run exit 0. After another restart, the passphrase with no final newline: unlocked, run exit 0.
+- Passphrase in process arguments while sealing: 0; in the instance's log, any file under the instance, the user journal: 0. The throwaway key in no file of the instance (store encrypted). Instance stopped and removed.
+
+#### R10: log noise — PASS for F-7 and F-8
+
+- Journals since rc.3 started (00:34Z) to 00:53Z, the 13 sessions of this run over both nodes: `the host refused a session report; dropped`: **0** on either host. `proxy request refused` for Claude Code's `HEAD /proxy/anthropic/api/hello`: INFO, 2 (node B's and node A's `claude-api` sessions), WARN 0. The four R11 sessions logged no WARN on either host.
+- Other WARN lines seen, not of F-7/F-8: `node refused a session` (R6's 97 and R7's 93, expected); `forwarding an API-key request to the host failed` (R4's outages, expected); `default session-path directories left out` (R6, by design); `streaming a session's scrollback ended early` and `connections still open after the shutdown grace period` (F-14); `reporting a session to the host failed; will retry` and one `registration with the host failed; retrying` at node starts (F-13).
+
+#### R11: a short smoke of the rest — PASS
+
+- Each profile completed `Reply with exactly: ok` on each node, exit 0 each, nobody signed in: `claude-max` node A 00:52:15Z, node B 00:52:19Z; `claude-api` node A 00:52:23Z, node B 00:47:11Z (R5); `chatgpt` node A 00:52:26Z, node B 00:50:02Z (R8); `openai-api` node A 00:48:06Z, node B 00:48:41Z (R5). Claude with `--model haiku`; opencode `-m openai/gpt-5.6-luna` (`chatgpt`) and `-m openai/gpt-5.4-mini` (`openai-api`).
+- G1's integrated run was not repeated: R2 to R10 showed no reason to.
+
+### Findings (run 2)
+
+| # | Check | Where | Expected | Actual | Proposed severity |
+|---|---|---|---|---|---|
+| F-11 | R5 (F-2, not fixed by fix-0009; known going in) | `internal/proxy/usage.go:66-71`; `internal/host/host.go:662` | `gaia usage` shows the tokens of an opencode session on `openai-api` | each opencode 2.4.3 session adds a row with model `""` and one with `gpt-6-luna`, both `unknown`, 0 tokens. The host log shows the session's only proxy request as `GET /proxy/openai/v1/responses`, status 200, 3,238 ms; inferred an upgrade (the request log cannot show 101). A session on host A's own node leaves no `/proxy/` line in the host log | medium |
+| F-12 | R5 | `internal/node/session.go:600`, `internal/repo/workspace.go:55` | a start that waits says so, as a credential wait does (G10) | a start on a node whose checkout of the repository is held by another session waited 53 s with nothing printed to the caller | low |
+| F-13 | R10, R3 | `internal/node/session.go:1331` | a lost session's report is delivered once; no WARN at a normal start | node B re-sends a report of run 1's lost G7 session at every daemon start (record `seq` 6 → 12 over the seven starts of this run); each start's first try logs WARN `reporting a session to the host failed; will retry … this node has not joined the tailnet yet`. Both lost sessions (run 1's G7, R3) stay `sync pending` and their branches are not pushed; cause not looked for | low |
+| F-14 | R2 | node shutdown; host scrollback stream | a restart under a `--wait` caller is quick and quiet | each stop waits about 5 s (`connections still open after the shutdown grace period; closing them`, WARN) and the host logs `streaming a session's scrollback ended early: unexpected EOF` (WARN); the caller's stream resumed with nothing lost | low |
+
+### Status (run 2)
+
+| Check | Verdict |
+|---|---|
+| R1 versions, real store unchanged | PASS |
+| R2 node restarted and upgraded mid-session (F-1) | PASS |
+| R3 every process killed (F-1) | PASS (agent died with its supervisor; recorded) |
+| R4 GP5 node case (F-1) | PASS (4.7 s after a restart, 1.4 s after a kill) |
+| R5 usage (F-2) | FAIL in part (F-11: no OpenAI tokens; Claude's shown) |
+| R6 skipped directories reported (F-3) | PASS |
+| R7 git identity (F-4) | PASS |
+| R8 lent login's place (F-5) | PASS |
+| R9 passphrase from standard input (F-6) | PASS |
+| R10 log noise (F-7, F-8) | PASS (other warnings: F-13, F-14) |
+| R11 smoke of the four profiles on both nodes | PASS |
+
+Left after the run: on the throwaway repository the branch `gate-r3` (at `main`; nothing pushed); on host B, Gaia's node checkout of it on `gate-r3` 45 commits ahead of origin (R3), beside run 1's `gate-g7`; on host A that checkout is back on its branch with no repository-local `user.*` keys. Session records of the run stay in both state directories and the registry; usage rows of the test key stay, under `gate-anth-key` (removed). Removed: the test credential and profile, the fake agents and scripts (`~/gaia-gate2` on both hosts), the probe, the throwaway host instance. Both hosts end on 0.0.4-rc.3, units with `KillMode=process`, both nodes online; the real store has the same four credentials and four profiles. Not flipped: the verdict is the Human's.
+
+### Verdict (the Human, 2026-12-01)
+
+**PASS.** Decided by the Human on 2026-12-01, after run 2 on v0.0.4-rc.3.
+
+- Run 1 (v0.0.4-rc.2) found F-1 to F-8. `fix-0009` fixed all but F-2;
+  run 2 showed each fix on both gate hosts (R1 to R11: ten pass, R5 fails
+  in part on F-2).
+- **Carried out of the gate, on the Human's decision:** F-2 (OpenAI
+  API-key usage through opencode is recorded with unknown tokens) and
+  F-12 to F-14 go into one fix slice after the gate, in Phase 2.
+- Not observed, on the Human's decisions recorded above: a reboot of the
+  host machine, an eight-hour session, the ChatGPT login refreshed during
+  a long run, a pool of two subscriptions, a real API key removed under a
+  running session, the laptop as the caller. Removed from the gate: the
+  four performance bounds and the contract-v1 check.
+- The release is cut from the next candidate, which differs from
+  v0.0.4-rc.3 by one test file (`fix-0011`, the service test's path on
+  macOS, run by hand on macOS arm64: passes) and these documents.
+- The Human marked this slice coded and reviewed by hand; there was no
+  separate reviewer session.
+
+F-2, evidence added after run 2 (the operating session, opencode 2.3.2,
+a fake key, a throwaway home and a local recorder answering 401): beside
+its `POST <base>/responses` requests (`stream: true`), opencode sends
+`GET <base>/responses` with `Upgrade: websocket`,
+`Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits`
+and `openai-beta: responses_websockets=2026-02-06`. So the request is a
+WebSocket upgrade, as run 1 inferred. Not shown, since the recorder is
+not a provider: that the usage of a real exchange travels in that
+connection's frames.
