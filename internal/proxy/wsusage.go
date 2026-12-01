@@ -139,10 +139,10 @@ type wsCapture struct {
 	out    []byte // scratch for inflated text
 
 	// The response being read.
-	open       bool
-	model      string
-	rIn, rOut  *int64
-	malformed  bool // a message since the last response's end was unreadable
+	open      bool
+	model     string
+	rIn, rOut *int64
+	malformed bool // a message since the last response's end was unreadable
 
 	recorded int  // responses recorded
 	blind    bool // the frames can no longer be followed

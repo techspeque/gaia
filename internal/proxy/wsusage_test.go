@@ -476,8 +476,8 @@ func TestWSUsageBoundedMemory(t *testing.T) {
 // TestDeflateParams: the server's answer decides compression and takeover.
 func TestDeflateParams(t *testing.T) {
 	for _, c := range []struct {
-		h                  []string
-		deflate, takeover  bool
+		h                 []string
+		deflate, takeover bool
 	}{
 		{nil, false, false},
 		{[]string{"x-other"}, false, false},
