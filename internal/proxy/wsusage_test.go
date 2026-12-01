@@ -150,11 +150,7 @@ func readLines(t testing.TB, name string) [][]byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out [][]byte
-	for _, l := range bytes.Split(bytes.TrimSpace(b), []byte("\n")) {
-		out = append(out, l)
-	}
-	return out
+	return bytes.Split(bytes.TrimSpace(b), []byte("\n"))
 }
 
 // wsExchange is what one WebSocket connection through the proxy saw.
