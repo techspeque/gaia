@@ -1,8 +1,9 @@
 # gaia
 
-> **Status: pre-alpha.** Nothing here is usable yet. Interfaces, commands and
-> on-disk formats will change without notice. Do not run it against real
-> credentials.
+> **Status: not actively developed.** Development stopped at v0.0.5 in
+> December 2026. The releases stay available and the code stays under the MIT
+> licence, but issues and pull requests are not monitored. Gaia was pre-alpha
+> when it stopped: do not rely on it for real credentials.
 
 Gaia is one self-hosted binary that runs coding-agent sessions (Claude Code,
 opencode, Codex) on any of your machines, for hours, with every credential in
