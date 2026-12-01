@@ -9,7 +9,7 @@ slices:
       reviewer: codex/gpt-6-astra
       plan: .metis/plans/phase-2-plan.md
       plan_section: Phase Gate
-      coded: false
+      coded: true
       reviewed: false
       review_cycles: 0
       notes: 'CI on the pull request carrying fix-0009 (linux amd64 runner, which has no git identity) fails make verify: cmd/gaia TestSubscriptionInjectionEndToEnd (inject_test.go:100) and TestOpencodeLoginEndToEnd (opencode_test.go:138) exit 93 with "sync before session failed: no_identity (branch main): git has no identity to commit with on this node". That refusal is fix-0009 item F-4 and is correct; the two tests start a session through a real checkout without giving git an identity, and passed on the laptop only because the laptop has a global one. The other end-to-end tests pass on the runner, so they already supply one: do the same for these two (the test environment, not the product). Reproduce first on this machine with no identity visible to git (for example GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 and no GIT_AUTHOR_*/GIT_COMMITTER_* variables, HOME an empty directory) and run the whole of make verify that way, so that any other test depending on the machine identity is found and fixed in the same slice; say in the Report how it was run. No product code change unless that run shows a product defect, and then say so before making it.'
