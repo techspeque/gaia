@@ -33,7 +33,8 @@ import (
 // at response.completed, and with its model and unknown counts when it
 // ends with response.failed, response.incomplete or an error, when a new
 // response starts before it ended, or when the connection closes first.
-// A connection that carried no readable response records one event with
+// An error with no response open (a turn refused before it started) is
+// one event with unknown counts. A connection that carried no readable response records one event with
 // unknown counts, so a connection is never dropped from usage.
 
 // wsWindow is the deflate window: the most a message's compressed data may
@@ -405,9 +406,11 @@ func (c *wsCapture) message(data []byte) {
 	case "response.failed", "response.incomplete":
 		c.end(false)
 	case "error":
-		if c.open {
-			c.end(false)
-		}
+		// With a response open, it ends it. With none, it is a turn
+		// refused before response.created (for example an unknown
+		// previous_response_id): that turn is recorded too, unknown, and
+		// counts as recorded, so the close adds no second event for it.
+		c.end(false)
 	}
 }
 
