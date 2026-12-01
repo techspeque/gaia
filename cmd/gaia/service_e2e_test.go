@@ -65,7 +65,9 @@ func TestServiceE2E(t *testing.T) {
 			t.Skipf("%s already exists on this machine", path)
 		}
 	}
-	state := filepath.Join(t.TempDir(), "state")
+	// The session started below puts its supervisor's socket under the
+	// state directory; t.TempDir() is too deep for that on macOS.
+	state := shortState(t)
 
 	gaia := func(args ...string) (int, string) {
 		cmd := exec.Command(bin, args...)
