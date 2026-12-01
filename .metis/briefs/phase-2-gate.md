@@ -507,3 +507,34 @@ touched.
 | R11 smoke of the four profiles on both nodes | PASS |
 
 Left after the run: on the throwaway repository the branch `gate-r3` (at `main`; nothing pushed); on host B, Gaia's node checkout of it on `gate-r3` 45 commits ahead of origin (R3), beside run 1's `gate-g7`; on host A that checkout is back on its branch with no repository-local `user.*` keys. Session records of the run stay in both state directories and the registry; usage rows of the test key stay, under `gate-anth-key` (removed). Removed: the test credential and profile, the fake agents and scripts (`~/gaia-gate2` on both hosts), the probe, the throwaway host instance. Both hosts end on 0.0.4-rc.3, units with `KillMode=process`, both nodes online; the real store has the same four credentials and four profiles. Not flipped: the verdict is the Human's.
+
+### Verdict (the Human, 2026-12-01)
+
+**PASS.** Decided by the Human on 2026-12-01, after run 2 on v0.0.4-rc.3.
+
+- Run 1 (v0.0.4-rc.2) found F-1 to F-8. `fix-0009` fixed all but F-2;
+  run 2 showed each fix on both gate hosts (R1 to R11: ten pass, R5 fails
+  in part on F-2).
+- **Carried out of the gate, on the Human's decision:** F-2 (OpenAI
+  API-key usage through opencode is recorded with unknown tokens) and
+  F-12 to F-14 go into one fix slice after the gate, in Phase 2.
+- Not observed, on the Human's decisions recorded above: a reboot of the
+  host machine, an eight-hour session, the ChatGPT login refreshed during
+  a long run, a pool of two subscriptions, a real API key removed under a
+  running session, the laptop as the caller. Removed from the gate: the
+  four performance bounds and the contract-v1 check.
+- The release is cut from the next candidate, which differs from
+  v0.0.4-rc.3 by one test file (`fix-0011`, the service test's path on
+  macOS, run by hand on macOS arm64: passes) and these documents.
+- The Human marked this slice coded and reviewed by hand; there was no
+  separate reviewer session.
+
+F-2, evidence added after run 2 (the operating session, opencode 2.3.2,
+a fake key, a throwaway home and a local recorder answering 401): beside
+its `POST <base>/responses` requests (`stream: true`), opencode sends
+`GET <base>/responses` with `Upgrade: websocket`,
+`Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits`
+and `openai-beta: responses_websockets=2026-02-06`. So the request is a
+WebSocket upgrade, as run 1 inferred. Not shown, since the recorder is
+not a provider: that the usage of a real exchange travels in that
+connection's frames.
