@@ -600,6 +600,9 @@ findings:
       severity: P2
       category: performance
       finding: 'internal/proxy/usage.go:73 — Every completed response spawns an unrestricted recording goroutine with an uncancellable context, so pending writes and retained events from one connection have no fixed memory bound when the recorder lags. Reviewer reproduction held the recorder and delivered 4096 completed events: all 4096 writes were simultaneously pending while capture held() reported zero. Bound outstanding recording work and its retained memory while preserving the brief’s forwarding/accounting contract; test a slow recorder, including pending writes in the memory bound rather than only parser buffers.'
-      status: open
+      status: resolved
+      resolved_by: commit f13db8cde7d6; test TestWSUsageSlowStore
       cycle: 1
       file: internal/proxy/usage.go
+      commit: f13db8cde7d68ff4db901d9bd90eb381b477155b
+      evidence: test TestWSUsageSlowStore
