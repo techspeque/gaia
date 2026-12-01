@@ -59,6 +59,10 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # A release is tagged on its candidate's commit, so that commit
+          # carries two tags. Name the one that was pushed: left to itself
+          # GoReleaser took the candidate's and built its files again.
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
       - name: dry run (publishes nothing)
         if: github.event_name != 'push'
         uses: goreleaser/goreleaser-action@v7
